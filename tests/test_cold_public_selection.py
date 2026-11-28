@@ -131,7 +131,8 @@ class ColdPublicSelection(unittest.TestCase):
         for profile, registered, cookie in [('basic', True, None), ('ultracache', False, None),
                                             ('ultracache', True, 'PHPSESSID=private')]:
             app = Application()
-            with self.subTest(profile=profile, registered=registered), proxy(profile, app) as get:
+            with self.subTest(profile=profile, registered=registered), proxy(profile, app,
+                    policies=choices(('PHPSESSID','private'))) as get:
                 if registered:
                     self.assertEqual(control(get, enabled=True, names='')[0], 400 if profile=='basic' else 200)
                 status, fields, body = get('/ordinary', cookie)

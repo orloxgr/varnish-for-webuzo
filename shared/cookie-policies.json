@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "2026.11.26.1",
+  "version": "2026.11.28.1",
   "description": "Reviewed execution policies; recognition database categories do not authorize caching or cookie issuance. Consumer flags preserve existing defaults.",
   "unknownCookies": "preserve-existing-policy",
   "policies": [
@@ -1929,8 +1929,8 @@
       },
       "provider": "application",
       "integration": null,
-      "htmlEffect": "private",
-      "cacheKey": "private",
+      "htmlEffect": "none",
+      "cacheKey": "ignore",
       "delivery": {
         "mode": "provider",
         "issuer": "application",
@@ -1952,15 +1952,58 @@
         "sameSite": "provider"
       },
       "consumers": {
-        "varnishPrivate": true,
+        "varnishPrivate": false,
         "varnishCart": false,
         "varnishTrackingIgnore": false
       },
       "sources": [],
       "actions": {
-        "basic": "private",
-        "ultracache": "private"
-      }
+        "basic": "shared",
+        "ultracache": "shared"
+      },
+      "reason": "A PHP session identifier does not declare HTML privacy. Preserve explicit administrator choices and application privacy/admission signals. Its value alone does not create a public variant or authorize cookie replay."
+    },
+    {
+      "id": "secure-phpsessid",
+      "match": {
+        "kind": "exact",
+        "value": "__Secure-PHPSESSID"
+      },
+      "provider": "application",
+      "integration": null,
+      "htmlEffect": "none",
+      "cacheKey": "ignore",
+      "delivery": {
+        "mode": "provider",
+        "issuer": "application",
+        "supported": false,
+        "preserveExisting": true,
+        "renewal": "provider"
+      },
+      "consent": {
+        "required": false,
+        "purpose": "provider",
+        "authority": "provider-cmp"
+      },
+      "attributes": {
+        "domain": "provider",
+        "path": "provider",
+        "maxAgeSeconds": null,
+        "secure": "provider",
+        "httpOnly": "provider",
+        "sameSite": "provider"
+      },
+      "consumers": {
+        "varnishPrivate": false,
+        "varnishCart": false,
+        "varnishTrackingIgnore": false
+      },
+      "sources": [],
+      "actions": {
+        "basic": "shared",
+        "ultracache": "shared"
+      },
+      "reason": "A PHP session identifier does not declare HTML privacy. Preserve explicit administrator choices and application privacy/admission signals. Its value alone does not create a public variant or authorize cookie replay."
     },
     {
       "id": "wcml-client-currency",

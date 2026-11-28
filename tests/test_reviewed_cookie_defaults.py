@@ -29,6 +29,12 @@ RAW_B = 'wp-settings-7=editorB; wp-settings-time-7=2; wp_lang=en; cmplz_saved_ca
 class ReviewedCookieDefaults(unittest.TestCase):
     def test_only_five_execution_decisions_change_from_the_recorded_baseline(self):
         rows = defaults.defaults()['rules']
+        # Preserve this historical five-rule receipt. The later PHP-session
+        # contract has its own two-rule baseline and unchanged-rest assertion.
+        rows = copy.deepcopy(rows)
+        for row in rows:
+            if row['match']['kind'] == 'exact' and row['match']['value'] in ('PHPSESSID','__Secure-PHPSESSID'):
+                row['actions'] = dict(basic='private',ultracache='private')
         rest = sorted((r['match']['kind'], r['match']['value'], r['actions']['basic'], r['actions']['ultracache'])
                       for r in rows if (r['match']['kind'], r['match']['value']) not in MATCHES)
         digest = hashlib.sha256(json.dumps(rest,ensure_ascii=True,separators=(',',':')).encode()).hexdigest()

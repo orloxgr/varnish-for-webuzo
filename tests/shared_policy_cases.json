@@ -507,8 +507,8 @@
   {
     "name": "stored PHP HIT marker cannot override Set-Cookie privacy",
     "origin": [
-      "accept\nrxreq\nexpect req.url == \"/cookie-hit\"\ntxresp -hdr \"Connection: close\" -hdr \"Content-Type: text/html\" -hdr \"Cache-Control: public, max-age=1800\" -hdr \"X-Ultra-Cache: HIT\" -hdr \"X-UltraCache-Cacheable: 1\" -hdr \"Vary: Accept\" -hdr \"Set-Cookie: PHPSESSID=A\" -body {A}",
-      "accept\nrxreq\nexpect req.url == \"/cookie-hit\"\ntxresp -hdr \"Connection: close\" -hdr \"Content-Type: text/html\" -hdr \"Cache-Control: public, max-age=1800\" -hdr \"X-Ultra-Cache: HIT\" -hdr \"X-UltraCache-Cacheable: 1\" -hdr \"Vary: Accept\" -hdr \"Set-Cookie: PHPSESSID=B\" -body {B}"
+      "accept\nrxreq\nexpect req.url == \"/cookie-hit\"\ntxresp -hdr \"Connection: close\" -hdr \"Content-Type: text/html\" -hdr \"Cache-Control: public, max-age=1800\" -hdr \"X-Ultra-Cache: HIT\" -hdr \"X-UltraCache-Cacheable: 1\" -hdr \"Vary: Accept\" -hdr \"Set-Cookie: unshared_session=A\" -body {A}",
+      "accept\nrxreq\nexpect req.url == \"/cookie-hit\"\ntxresp -hdr \"Connection: close\" -hdr \"Content-Type: text/html\" -hdr \"Cache-Control: public, max-age=1800\" -hdr \"X-Ultra-Cache: HIT\" -hdr \"X-UltraCache-Cacheable: 1\" -hdr \"Vary: Accept\" -hdr \"Set-Cookie: unshared_session=B\" -body {B}"
     ],
     "requests": [
       "txreq -url \"/cookie-hit\" -hdr \"Host: example.test\" @@GET_HEADERS@@ -hdr \"Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\"\nrxresp\nexpect resp.status == 200\nexpect resp.body == {A}\nexpect resp.http.X-Cache == \"PASS\"\nexpect resp.http.Vary !~ \"X-SCP\"",

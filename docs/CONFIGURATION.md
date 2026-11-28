@@ -44,8 +44,10 @@ lifetime** (initially 86400 seconds) instead of generic origin private/no-store,
 Pragma or Expires prohibitions. No smaller addon TTL is imposed. The origin's
 browser policy is restored on delivery; this setting changes server storage.
 Aggressive caching does not change cookie actions. The same bundled and saved
-per-profile choices apply, including Private defaults for `PHPSESSID` and
-`__Secure-PHPSESSID`. CMS-discovered opaque names are no longer silently Shared;
+per-profile choices apply. `PHPSESSID` and `__Secure-PHPSESSID` have Shared
+bundled defaults in both profiles: their names alone do not reject public HTML
+or create a public variant. Explicit site/central choices and application
+privacy/admission signals still apply. CMS-discovered opaque names are not silently Shared;
 ordinary rules and functional Vary handling apply. The independent HTTP override
 and private routes/actions remain active. PrestaShop session defaults are visible,
 editable Private rows rather than a second CMS cookie veto.

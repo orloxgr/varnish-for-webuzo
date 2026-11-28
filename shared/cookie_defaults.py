@@ -58,6 +58,10 @@ def infer(name, provider, description, reviewed=None):
             reason=name+' ('+provider+'): '+reason,sources=sources,
             method='literal-name-and-description editorial assessment; not a site-specific execution trace')
     if reviewed:return dict(reviewed,method='existing-reviewed-execution-policy')
+    if name in ('PHPSESSID','__Secure-PHPSESSID'):
+        return decision('shared','none',
+            'A PHP session identifier does not declare HTML privacy. Preserve the original cookie, explicit administrator choices and application privacy/admission decisions; do not create a public variant from its value.',
+            'reviewed')
     if provider.lower()=='woocommerce' and name=='store_notice':
         base='https://github.com/woocommerce/woocommerce/blob/89153b67a27a0bcbf983d4ffd020a86f90e493ec/'
         result=decision('shared','client-side-notice-dismissal',
@@ -77,7 +81,7 @@ def infer(name, provider, description, reviewed=None):
     text=description.lower(); lower=name.lower()
     if re.search(r'consent|cookie preference|cookie polic|cookie banner|cookies.*accept|accept.*cookies|opt[ -]?out|opt[ -]?in|privacy (setting|preference)',text) or re.search(r'consent|cmplz_|cookieyes|cookie_notice|optanon|euconsent|gdpr',lower):
         return decision('variant','consent-variant','Consent can select scripts/HTML. Keep separate public representations per consent value; this rule never grants consent or issues a cookie.')
-    if re.search(r'authenticat|logged[ -]in|log[ -]?in|password|csrf|xsrf|shopping cart|basket|payment session|customer session|account session|secure session|access token|user credentials',text) or re.search(r'(^|[_.:-])(auth|csrf|xsrf|jwt|sessionid|phpsessid)([_.:-]|$)|^a0_users:sess|^wordpress_sec_|^wp-postpass',lower):
+    if re.search(r'authenticat|logged[ -]in|log[ -]?in|password|csrf|xsrf|shopping cart|basket|payment session|customer session|account session|secure session|access token|user credentials',text) or re.search(r'(^|[_.:-])(auth|csrf|xsrf|jwt|sessionid)([_.:-]|$)|^a0_users:sess|^wordpress_sec_|^wp-postpass',lower):
         return decision('private','personal-or-security','The described role carries account, session, cart or request-security state; do not share a full response across visitors.')
     if re.search(r'currency|language|locali[sz]|country|timezone|time zone|load balanc|server affinity|sticky session|backend.*server|routing.*server',text) or re.search(r'(^|[_.-])(lang|locale|currency)([_.-]|$)|^aws(alb|elb)|^arraffinity|^aslbsa|^applicationgatewayaffinity|^__cflb$',lower):
         return decision('variant','public-representation','Language, region, currency or routing preference can select public HTML. Include its value in the cache key, without forcing bypass.')

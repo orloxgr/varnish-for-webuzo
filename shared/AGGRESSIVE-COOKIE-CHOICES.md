@@ -8,9 +8,10 @@ application snapshots.
 
 The removed mode-specific decisions were:
 
-- `PHPSESSID` and `__Secure-PHPSESSID`: mode-forced Shared now uses the existing
-  bundled Private default in both profiles. Explicit Shared/Variant/Private
-  choices remain authoritative.
+- `PHPSESSID` and `__Secure-PHPSESSID`: the former mode-forced rule is removed.
+  Their ordinary bundled default is Shared in both profiles, independently of
+  aggressive mode. Explicit Shared/Variant/Private choices remain authoritative;
+  application privacy and response admission retain their existing owners.
 - Each statically discovered, supported Joomla 32-hex cookie name formerly passed
   as `automatic_shared`: no automatic Shared rule remains. A selected action is
   honored; otherwise ordinary functional Vary and response-cookie rules apply.

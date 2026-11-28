@@ -21,9 +21,9 @@ class CookieCatalogue(unittest.TestCase):
         self.catalogue = load_catalogue(ROOT/'shared/cookie-policies.json')
 
     def test_literals_case_and_cookie_boundaries(self):
-        for cookie in ('wordpress_logged_in_a=secret', 'tracking=one;\tPHPSESSID=two', 'wp-postpass_x=private'):
+        for cookie in ('wordpress_logged_in_a=secret', 'wp-postpass_x=private'):
             self.assertTrue(matches(self.catalogue, 'varnishPrivate', cookie))
-        for cookie in ('myprefixPHPSESSID=one', 'phpsessid=two', 'custom=PHPSESSID=three', 'PHPSESSID_extra=four'):
+        for cookie in ('PHPSESSID=one', '__Secure-PHPSESSID=two', 'myprefixPHPSESSID=one', 'phpsessid=two', 'custom=PHPSESSID=three', 'PHPSESSID_extra=four'):
             self.assertFalse(matches(self.catalogue, 'varnishPrivate', cookie))
         changed = copy.deepcopy(self.catalogue)
         changed['policies'][0]['match']['value'] = 'plugin.cookie+id'

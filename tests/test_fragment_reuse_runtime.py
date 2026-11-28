@@ -54,11 +54,11 @@ class NativeFragmentReuse(unittest.TestCase):
     batch = batch_tests.NativeFragmentBatch.batch
 
     @contextlib.contextmanager
-    def actor(self, *, anonymous=False, lifetime=90, fail_metadata=False):
+    def actor(self, *, anonymous=False, lifetime=90, fail_metadata=False, owner_cookie='owner'):
         value, wire, uri = self.batch()
         state = dict(calls=[], contexts={}, versions={}, receipts=True, mutation_contexts=[])
-        inputs = declaration(['owner', 'viewed']) if not anonymous else declaration()
-        identity_inputs = declaration(['owner']) if not anonymous else declaration()
+        inputs = declaration([owner_cookie, 'viewed']) if not anonymous else declaration()
+        identity_inputs = declaration([owner_cookie]) if not anonymous else declaration()
 
         def origin(path, headers):
             self.assertEqual(headers.get('X-UltraCache-Delivery-Phase'), 'fragment-prepare')
@@ -76,7 +76,7 @@ class NativeFragmentReuse(unittest.TestCase):
                     ('X-UltraCache-Mutation-Receipt', receipt(execution, 'none', ()))]
             selected = [int(i) for i in query['ultracache_fragment_subset'][0].split(',')] if 'ultracache_fragment_subset' in query else list(range(len(value['fragments'])))
             pairs = dict(pair.strip().split('=', 1) for pair in headers.get('Cookie', '').split(';') if '=' in pair)
-            owner = pairs.get('owner', '')
+            owner = pairs.get(owner_cookie, '')
             tag = hashlib.sha256(('fragment-owner-'+owner).encode()).hexdigest()
             observed = self.call(get, 'private-authority-context', tag=tag)
             context = state['contexts'][owner] if observed.get('remainingMutations') else self.call(get, 'private-generation-publish', observed, tag=tag, extra={
@@ -154,6 +154,18 @@ class NativeFragmentReuse(unittest.TestCase):
             self.result(get, uri, 'owner=A; viewed=two', 'HIT')
             self.result(get, uri, reuse='HIT')
             self.assertEqual(len(state['calls']), 4, 'Different render input must MISS; earlier exact input still HITs')
+
+    def test_declared_php_session_inputs_isolate_private_native_hits(self):
+        for name in ('PHPSESSID', '__Secure-PHPSESSID'):
+            with self.subTest(cookie=name), self.actor(owner_cookie=name) as (get, state, value, wire, uri):
+                a = self.result(get, uri, name+'=A; viewed=one')
+                self.assertEqual(self.result(get, uri, name+'=A; viewed=one', 'HIT'), a)
+                self.assertEqual(len(state['calls']), 1)
+                b = self.result(get, uri, name+'=B; viewed=one')
+                self.assertNotEqual(a, b)
+                self.assertEqual(self.result(get, uri, name+'=B; viewed=one', 'HIT'), b)
+                self.assertEqual(self.result(get, uri, name+'=A; viewed=one', 'HIT'), a)
+                self.assertEqual(len(state['calls']), 2, 'Private native HITs must not call the producer')
 
     def test_unauthenticated_full_ticket_and_missing_body_cannot_reuse_hot_admission(self):
         with self.actor() as (get, state, value, wire, uri):

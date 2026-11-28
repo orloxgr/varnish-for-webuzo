@@ -1,0 +1,31 @@
+{
+  "baseCommit": "52f0222d7fbcc7e90da9db203bcb4fef0a66fc3d",
+  "baselineRuleCount": 2291,
+  "unaffectedExecutionSha256": "97b85c947190b70007364f185c70a54844ec484218a32417061432535385b613",
+  "changes": [
+    {
+      "kind": "exact",
+      "value": "PHPSESSID",
+      "before": {
+        "basic": "private",
+        "ultracache": "private"
+      },
+      "after": {
+        "basic": "shared",
+        "ultracache": "shared"
+      }
+    },
+    {
+      "kind": "exact",
+      "value": "__Secure-PHPSESSID",
+      "before": {
+        "basic": "private",
+        "ultracache": "private"
+      },
+      "after": {
+        "basic": "shared",
+        "ultracache": "shared"
+      }
+    }
+  ]
+}

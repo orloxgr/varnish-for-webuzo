@@ -337,7 +337,7 @@ class GuestWarmProjection(unittest.TestCase):
 
     def test_private_routes_and_cookie_policy_still_win(self):
         app=RecordedGuests()
-        with proxy('ultracache',app) as get:
+        with proxy('ultracache',app,policies=choices(('PHPSESSID','private'))) as get:
             self.assertEqual(register(get)[0],200);caps=control(get)[1]
             for path,cookie in (('/wp-admin/',None),('/private','PHPSESSID=real')):
                 result=get(path,cookie,proof(path,caps))

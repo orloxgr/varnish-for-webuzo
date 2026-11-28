@@ -17,12 +17,12 @@ SITE = dict(aggressive=True, cms_installations=[dict(cms='joomla', base='/')],
 
 
 class AggressiveCookieSettings(unittest.TestCase):
-    def test_materialized_application_policy_has_the_same_private_session_defaults(self):
+    def test_materialized_application_policy_has_shared_session_defaults(self):
         for profile in ('basic', 'ultracache'):
             snapshot = cookie_control.materialized_snapshot(profile=profile)
             for name in ('PHPSESSID', '__Secure-PHPSESSID'):
                 row = next(row for row in snapshot['central']['rules'] if row['match'] == dict(kind='exact', value=name))
-                self.assertEqual(row['action'], 'private')
+                self.assertEqual(row['action'], 'shared')
 
     def test_only_old_aggressive_replicas_require_the_cookie_revision_invalidation(self):
         revised = dict(aggressive=True, cookie_rules_revision=aggressive.COOKIE_RULE_REVISION)
@@ -33,16 +33,16 @@ class AggressiveCookieSettings(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('varnishd'), 'Native Varnish required')
 class AggressiveCookieContract(unittest.TestCase):
-    def test_aggressive_keeps_bundled_private_sessions(self):
+    def test_aggressive_uses_bundled_shared_sessions_without_public_variants(self):
         def origin(path, headers):
             return 'origin', [('Cache-Control', 'public, max-age=120'), ('Vary', 'Cookie')]
         for profile in ('basic', 'ultracache'):
             with self.subTest(profile=profile), proxy(profile, origin, site_settings=SITE) as get:
                 for name in ('PHPSESSID', '__Secure-PHPSESSID'):
-                    for value in ('first', 'second'):
-                        status, fields, _ = get('/private-default', name+'='+value)
+                    for value, expected in (('first', 'MISS'), ('second', 'HIT')):
+                        status, fields, _ = get('/session-default-'+name, name+'='+value)
                         self.assertEqual((status, cache(fields), dict(fields).get('X-Cache-Cookie-Action')),
-                                         (200, 'PASS', 'private'))
+                                         (200, expected, 'shared'))
 
     def test_unselected_opaque_cms_session_keeps_normal_functional_vary(self):
         def origin(path, headers):
@@ -78,7 +78,7 @@ class AggressiveCookieContract(unittest.TestCase):
             with self.subTest(profile=profile), proxy(profile, origin, site_settings=SITE) as get:
                 self.assertEqual(cache(get('/public')[1]), 'MISS')
                 self.assertEqual(cache(get('/public')[1]), 'HIT')
-                self.assertEqual(cache(get('/public', 'PHPSESSID=private')[1]), 'PASS')
+                self.assertEqual(cache(get('/public', 'PHPSESSID=application-owned')[1]), 'HIT')
 
 
 if __name__ == '__main__':

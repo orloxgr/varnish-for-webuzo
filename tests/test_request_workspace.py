@@ -8,6 +8,7 @@ from test_backend_header_budget import BROWSER, BrowserApplication
 from test_cms_cookie_choices import cache
 from test_cookie_delivery import proxy
 from test_public_selection_runtime import control
+from test_cold_public_selection import choices
 
 
 def retained(size, visitor='A'):
@@ -60,7 +61,7 @@ class RequestWorkspace(unittest.TestCase):
 
     def test_browser_cannot_forge_a_reused_cookie_decision(self):
         app = BrowserApplication()
-        with proxy('ultracache', app) as get:
+        with proxy('ultracache', app, policies=choices(('PHPSESSID','private'))) as get:
             self.assertEqual(control(get, enabled=True, names='')[0], 200)
             raw = 'PHPSESSID=private'
             status, fields, body = get('/forged', raw, extra={
@@ -76,7 +77,7 @@ class RequestWorkspace(unittest.TestCase):
         def changed(source):
             return source.replace('sub vcl_recv {', 'sub vcl_recv {\n'
                 'if (req.restarts == 1) { set req.http.Cookie = "PHPSESSID=changed"; }', 1)
-        with proxy('ultracache', app, transform=changed) as get:
+        with proxy('ultracache', app, transform=changed, policies=choices(('PHPSESSID','private'))) as get:
             self.assertEqual(control(get, enabled=True, names='')[0], 200)
             status, _, body = get('/changed', retained(600))
             self.assertEqual(status, 503, 'Do not deliver a prepared parent after a new Private choice')

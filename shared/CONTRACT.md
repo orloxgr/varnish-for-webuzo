@@ -27,9 +27,12 @@ reasons; cookie names use the resolved administrator/default action.
 
 Public HIT performs only Varnish work. There is no CMS helper service, session
 database lookup, PHP/HTTP token provider, body inspection or Joomla token ESI.
-Generic PHP and recognized Joomla session cookies are Shared in aggressive mode;
-their original values still reach the origin on a MISS/PASS. Tracking affects
-only the internal key, never the original URL. Functional query values remain
+`PHPSESSID` and `__Secure-PHPSESSID` have Shared bundled defaults in both profiles,
+independently of aggressive mode. Their names do not declare private HTML.
+Explicit central/site Shared, Variant and Private choices retain precedence.
+Other CMS cookies use their resolved choices, without a hidden aggressive-mode
+override. The original cookie values still reach the origin on a MISS/PASS.
+Tracking affects only the internal key, never the original URL. Functional query values remain
 part of the key. CMS discovery/configuration SQL happens only in panel actions.
 
 The opt-in treats allowed HTML as common. Joomla HTML, scripts, forms and token
@@ -42,6 +45,15 @@ Original response Set-Cookie fields are detached before shared storage and
 returned only to the fetching visitor. A warm HIT does not contact the origin to
 issue another visitor's cookie. Existing UltraCache private ESI remains dynamic;
 aggressive mode adds no new fragments or requests.
+
+The Shared PHP-session defaults do not override actual application privacy or
+response admission. They do not authorize replaying a personal Set-Cookie.
+Public main HTML and application-declared private fragments use their existing
+separate owners. Signed private claims may bind the real session value for
+isolation; it is not a public variant. The editor's Private choice continues to
+exclude shared caching, not enable generic private full-page storage. There is
+no session lookup helper, new issuer, wire protocol or cache lifetime for this
+default change.
 
 ### Reviewed database lifecycle
 
