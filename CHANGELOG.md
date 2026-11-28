@@ -5,6 +5,18 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.29 — 2026-11-28
+
+- Give PHPSESSID and __Secure-PHPSESSID Shared bundled defaults in Basic and
+  UltraCache. A session name alone no longer forces PASS or a public variant.
+- Preserve explicit site/central choices and existing application privacy,
+  response-cookie admission and authenticated private fragment isolation.
+- Review both session names in the catalogue and preserve their decisions when
+  regenerating assessments/defaults. The other 2,289 decisions are unchanged.
+- Verify public sharing, fetching-visitor-only cookie delivery, ordinary origin
+  privacy, explicit overrides and signed private native HITs without producer
+  calls. No new issuer, helper, wire protocol or cache lifetime is introduced.
+
 ## 0.13.28 — 2026-11-28
 
 - Publish the qualified fragment delivery and native reuse implementation from
