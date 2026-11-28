@@ -5,6 +5,15 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.28 — 2026-11-28
+
+- Publish the qualified fragment delivery and native reuse implementation from
+  0.13.27-dev.9 as a normal release. Runtime code and cache policy are unchanged.
+- Include activated fragment subsets, authenticated private native HITs without
+  PHP/SQL/helper work, and independent parent/fragment caching participation.
+- Use normal numeric release versions on main for subsequent updates. Preserve
+  previously published development tags and assets as historical releases.
+
 ## 0.13.27-dev.9 — 2026-11-27
 
 - Negotiate activated fragment subsets while preserving the full signed ticket,

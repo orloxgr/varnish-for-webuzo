@@ -1,6 +1,8 @@
 ## Development guide
 
 Work on `main`; keep deployment configuration and validation evidence outside Git.
+Use normal numeric release versions, without `.dev` suffixes or development
+prereleases. Retain previously published tags and assets unchanged.
 Use synthetic accounts and `.test` domains in examples. Do not commit private
 keys, live tokens, customer hostnames or personal filesystem paths.
 

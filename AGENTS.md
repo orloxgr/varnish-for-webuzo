@@ -1,6 +1,9 @@
 # Repository workflow and privacy
 
 - Work on `main`. Do not create feature branches or worktrees for routine work.
+- Use the product's normal numeric release versions. Do not introduce `.dev`
+  versions or development prereleases for this repository. Publish qualified
+  changes as the next normal release; preserve existing published tags/assets.
 - Treat the latest `origin/main` as authoritative. Never restore an old version,
   native experiment or VCL draft over it because a historical branch differs.
 - Before removing refs/worktrees, privately preserve all refs and complete local
