@@ -24,6 +24,13 @@ sub scp_selection_negotiate {
     std.collect(req.http.X-UltraCache-Public-Selection-WordPress-Policy);
     std.collect(req.http.X-UltraCache-Public-Selection-Cookies);
     std.collect(req.http.X-UltraCache-Public-Selection-Scope);
+    std.collect(req.http.X-UltraCache-Public-Selection-Backend-Features-Version);
+    if (req.http.X-UltraCache-Public-Selection-Backend-Features-Version &&
+        (req.http.X-UltraCache-Public-Selection-Backend-Features-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Enabled !~ "^[01]$")) {
+        return (synth(400,"Invalid backend features declaration"));
+    }
     std.collect(req.http.X-UltraCache-Public-Selection-Public-Source-Version);
     std.collect(req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version);
     call scp_fragment_validate;
@@ -87,6 +94,9 @@ sub scp_selection_capabilities {
         }
         set resp.http.X-UltraCache-VCL-Capabilities = resp.http.X-UltraCache-VCL-Capabilities + ",public-selection";
         set resp.http.X-UltraCache-VCL-Public-Selection-Version = "1";
+        if (cookie_handoff.selection_backend_features(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+            set resp.http.X-UltraCache-VCL-Public-Selection-Backend-Features-Version = "1";
+        }
         if (cookie_handoff.selection_public_source(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Public-Selection-Public-Source-Version = "1";
         }

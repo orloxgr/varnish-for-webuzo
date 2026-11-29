@@ -1,5 +1,66 @@
 # UltraCache backend header budget
 
+## Negotiated compact feature flags
+
+The authenticated capabilities declaration can opt an exact site/host/application
+scope into `X-UltraCache-Public-Selection-Backend-Features-Version: 1`. The
+capabilities response acknowledges the accepted declaration through
+`X-UltraCache-VCL-Public-Selection-Backend-Features-Version: 1`. An absent field,
+legacy redeclaration, unregistered child scope or different WordPress policy
+does not enable this format. The native registry holds declaration metadata;
+there is no SQL lookup or helper request on delivery.
+
+Owned prepare and snapshot-recovery fetches encode their active feature flags in
+one `X-UltraCache-Backend-Features: 1.XXXXXXXX` field (eight lowercase hex digits).
+Bit positions are fixed by `backend_features[]` in `delivery_continuation.c` and
+the paired WordPress reader. The first six bits retain this fetch's VCL and
+mutation-owner declarations; the remaining bits are set for its actual phase.
+The supported map is fixed for v1: changing its meaning requires a new negotiated
+version. Zero bits do not assert a capability.
+
+Authorization, signed mutation context, request identity, original URL, manifest,
+scope, policies, epoch, public projection and application headers retain their
+existing fields and validation. Feature flags are an encoding, not authorization.
+Browser-supplied compact fields are removed at ingress. WordPress rejects mixed
+legacy/compact flags, unknown versions/bits and duplicate combined fields.
+
+Compatibility is additive: old plugins omit the declaration and receive the
+legacy fields; old adapters do not acknowledge or send compact fields. WordPress
+also withholds its declaration when an old embedded `advanced-cache.php` owns the
+entry reader, until that drop-in is regenerated. No configuration limit, timeout,
+TTL, cache key, cookie decision or application setting changes.
+
+Qualification uses actual isolated Webuzo and Hestia Varnish programs with the
+normal 64-entry header table and 96 KiB workspaces. With a 6144-byte Cookie, full
+refresh headers and four additional application fields, the compact continuation
+uses 48–50 real backend fields, leaving at least nine of 59 real field positions
+free. Its emitted wire is decoded by the real portable WordPress PHP reader.
+The legacy path, unchanged authenticated POST inputs, compact fragment batch,
+denied/malformed registration and exact-scope negotiation are qualified separately.
+These transport checks do not claim a full WordPress Warm/browser acceptance run
+or production installation.
+
+## Prepared-source continuation at the default header limit
+
+An ordinary browser refresh can fill all 59 real header entries before the
+prepare credential is added (64 total entries including the five HTTP pseudo
+fields). Varnish then logs credential `LostHeader` and `out of workspace (bo)`;
+the later `capture-incomplete` rejection is a consequence, not the first error.
+
+The native `D_PREPARE` scratch cleanup now also drops the backend copy of
+`X-SCP-Key-URL` and the two ordinary-request Warm capability hints. The exact
+hash/URL remains on the original request and continuation; subsequent recovery
+and stored-object fetches retain their normal identity. Authenticated original
+URL, signed Warm operation headers, application fields, Cookie, Authorization,
+selection binding and mutation context remain unchanged. The two Warm hints are
+still emitted on ordinary fetches and authenticated capability discovery.
+
+The signed-context browser fixture includes ordinary privacy headers (`DNT` and
+`Sec-GPC`) alongside Pragma and Referer. Its preceding native module fails the
+cold navigation while the candidate passes it at unchanged 64-entry/96 KiB
+limits. The separate authenticated POST check passes with both modules. These
+are isolated native mock-producer checks, not production deployment evidence.
+
 The UltraCache adapter discards completed CMS routing and selection scratch
 headers before constructing the authenticated prepare request. The native policy
 hint is consumed before its scratch field is removed. Client/application fields,

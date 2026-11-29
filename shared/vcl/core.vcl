@@ -74,6 +74,7 @@ sub scp_init {
     unset req.http.X-SCP-Private-Lookup;
     unset req.http.X-SCP-Site;
     unset req.http.X-UltraCache-Delivery-Authorization;
+    unset req.http.X-UltraCache-Backend-Features;
     unset req.http.X-UltraCache-Delivery-Reuse-Candidate-Version;
     unset req.http.X-UltraCache-Delivery-Reuse-Context;
     unset req.http.X-UltraCache-Delivery-Reuse-Version;
@@ -84,6 +85,7 @@ sub scp_init {
         unset req.http.X-UltraCache-Fragment-Delivery-Request-Digest;
         unset req.http.X-UltraCache-Delivery-Execution-Drain-Context;
         unset req.http.X-UltraCache-Public-Selection-Execution-Drain-Version;
+        unset req.http.X-UltraCache-Public-Selection-Backend-Features-Version;
         unset req.http.X-UltraCache-Public-Selection-Public-Source-Version;
         unset req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version;
         # These selectors also belong to the separately authenticated native
@@ -291,6 +293,7 @@ sub scp_backend_fetch {
     unset bereq.http.X-UltraCache-VCL-Public-Selection-Native-Policy;
     unset bereq.http.X-UltraCache-VCL-Public-Selection-WordPress-Policy;
     unset bereq.http.X-UltraCache-VCL-Public-Selection-Actions;
+    unset bereq.http.X-UltraCache-Public-Selection-Backend-Features-Version;
     unset bereq.http.X-UltraCache-Public-Selection-Guest-Version;
     unset bereq.http.X-UltraCache-Public-Selection-Guest-Policy;
     unset bereq.http.X-UltraCache-Public-Selection-Version;

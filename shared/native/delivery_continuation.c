@@ -907,52 +907,106 @@ static void delivery_prepare_backend_scratch(VRT_CTX, const struct continuation 
     http_Unset(ctx->http_bereq,HDR("X-SCP-Vary-Accept-Language"));
     http_Unset(ctx->http_bereq,HDR("X-SCP-Vary-Cookie"));
     http_Unset(ctx->http_bereq,HDR("X-SCP-Vary-ESI-Cookie"));
-    /* The batch request/continuation already owns its exact identity. This
-     * uncacheable producer envelope is not the later stored fragment object;
-     * copying its internal hash carrier to PHP only duplicates the full ticket.
-     * Ordinary fetches and the subsequent native object dispatch retain theirs. */
-    if (d->fragment_batch) http_Unset(ctx->http_bereq,HDR("X-SCP-Key-URL"));
+    /* A prepare is never a stored parent/fragment object. Its exact original
+     * URL already belongs to this continuation and the authenticated envelope.
+     * The later recovery/object fetch keeps its own request hash carrier. */
+    http_Unset(ctx->http_bereq,HDR("X-SCP-Key-URL"));
+    /* Warm discovery hints are useful on ordinary application fetches, not
+     * inside an already authenticated prepare. They are not the signed Warm
+     * operation headers, which remain untouched. Free these slots again after
+     * scp_selection_origin emits its ordinary-request capability hints. */
+    http_Unset(ctx->http_bereq,HDR("X-UltraCache-VCL-Warm-Projection-Version"));
+    http_Unset(ctx->http_bereq,HDR("X-UltraCache-VCL-Warm-Delivery-Version"));
+}
+
+/* Bit positions are the v1 wire contract; append only in a new negotiated
+ * version. This carries feature flags, never credentials or request bindings. */
+static const hdr_t h_backend_features = HDR("X-UltraCache-Backend-Features");
+static const hdr_t backend_features[] = {
+    HDR("X-UltraCache-VCL-Public-Selection-Version"),
+    HDR("X-UltraCache-VCL-Guest-Publication-Version"),
+    HDR("X-UltraCache-VCL-Guest-Inputs-Version"),
+    HDR("X-UltraCache-VCL-Delivery-Outcome-Version"),
+    HDR("X-UltraCache-VCL-Cookie-Delivery-Version"),
+    HDR("X-UltraCache-Delivery-Reuse-Candidate-Version"),
+    HDR("X-UltraCache-Delivery-Version"),
+    HDR("X-UltraCache-Delivery-Recovery-Version"),
+    HDR("X-UltraCache-Delivery-Request-Snapshot-Version"),
+    HDR("X-UltraCache-Delivery-Private-Cache-Version"),
+    HDR("X-UltraCache-Delivery-Private-Document-Version"),
+    HDR("X-UltraCache-Fragment-Delivery-Version"),
+    HDR("X-UltraCache-Cookie-Delivery"),
+    HDR("X-UltraCache-Delivery-Public-Source-Version"),
+    HDR("X-UltraCache-Delivery-Public-Source-Projection-Version"),
+    HDR("X-UltraCache-VCL-Publication-Reselect-Version"),
+    HDR("X-UltraCache-Delivery-Public-Selection-Version"),
+    HDR("X-UltraCache-Delivery-Guest-Publication-Version"),
+};
+#define BACKEND_FEATURE_COUNT (sizeof(backend_features)/sizeof(backend_features[0]))
+static int delivery_compact_backend_locked(const struct continuation *d);
+
+static void delivery_backend_version(VRT_CTX, hdr_t header, int compact, unsigned *features) {
+    size_t i;
+    if (!compact) { http_ForceHeader(ctx->http_bereq,header,"1"); return; }
+    for (i = 0; i < BACKEND_FEATURE_COUNT; ++i) {
+        if (!strcmp(header->str,backend_features[i]->str)) { *features |= 1U << i; return; }
+    }
+    VRT_fail(ctx,"Unknown UltraCache backend feature");
 }
 
 VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
     struct task *task = priv->priv;
     struct handoff *entry;
     struct continuation *d;
-    int owned = 0, repeated = 0, association_failed = 0, header_failed = 0;
+    int owned = 0, repeated = 0, association_failed = 0, header_failed = 0, compact = 0;
+    unsigned features = 0;
+    size_t feature;
+    char wire[11];
     if (!task || !task->key) return 0;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(task->key); d = entry ? entry->delivery : NULL;
     if (d) {
         delivery_prepare_backend_scratch(ctx,d);
+        compact = delivery_compact_backend_locked(d);
+        http_Unset(ctx->http_bereq,h_backend_features);
+        if (compact) {
+            /* Only the first six fields were stamped by this fetch's VCL and
+             * mutation owner. Other flags are regenerated for the actual phase. */
+            for (feature = 0; feature < BACKEND_FEATURE_COUNT; ++feature) {
+                if (feature < 6 && delivery_header_equals(ctx->http_bereq,backend_features[feature],"1"))
+                    features |= 1U << feature;
+                http_Unset(ctx->http_bereq,backend_features[feature]);
+            }
+        }
         owned = 1;
         if ((d->phase != D_PREPARE && d->phase != D_RECOVERY) ||
             (d->phase == D_PREPARE ? d->sent++ : d->recovery_sent++)) d->failed = repeated = 1;
         else {
-            http_ForceHeader(ctx->http_bereq,h_version,"1");
+            delivery_backend_version(ctx,h_version,compact,&features);
             http_ForceHeader(ctx->http_bereq,h_phase,
                 d->phase == D_PREPARE ? (d->fragment_batch ? "fragment-prepare" : d->selection_entry ? "public-select" : "prepare") : "parent-snapshot");
-            http_ForceHeader(ctx->http_bereq,h_recovery_version,"1");
-            http_ForceHeader(ctx->http_bereq,h_request_snapshot_version,"1");
+            delivery_backend_version(ctx,h_recovery_version,compact,&features);
+            delivery_backend_version(ctx,h_request_snapshot_version,compact,&features);
             if (d->phase == D_PREPARE)
-                http_ForceHeader(ctx->http_bereq,h_private_cache_version,"1");
+                delivery_backend_version(ctx,h_private_cache_version,compact,&features);
             else http_Unset(ctx->http_bereq,h_private_cache_version);
-            if (d->phase == D_PREPARE && !d->fragment_batch) http_ForceHeader(ctx->http_bereq,h_private_document_version,"1");
+            if (d->phase == D_PREPARE && !d->fragment_batch) delivery_backend_version(ctx,h_private_document_version,compact,&features);
             else http_Unset(ctx->http_bereq,h_private_document_version);
             if (d->fragment_batch) {
-                http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Fragment-Delivery-Version"),"1");
+                delivery_backend_version(ctx,HDR("X-UltraCache-Fragment-Delivery-Version"),compact,&features);
                 http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Fragment-Delivery-Request-Digest"),d->fragment_batch->digest);
                 http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Fragment-Caching-Enabled"),
                     fragment_cache_allowed_locked(d->site,d->host,d->url) ? "1" : "0");
             }
             if (d->cookie_delivery && d->phase == D_PREPARE)
-                http_ForceHeader(ctx->http_bereq,h_cookie_delivery,"1");
+                delivery_backend_version(ctx,h_cookie_delivery,compact,&features);
             else http_Unset(ctx->http_bereq,h_cookie_delivery);
             http_ForceHeader(ctx->http_bereq,h_request,d->request_id);
             if (!backend_task_header(task,ctx->http_bereq,h_original,
                 d->source_stage == SOURCE_CAPTURE ? d->source_url : d->url))
                 d->failed = header_failed = 1;
             if (d->source_stage == SOURCE_CAPTURE || d->source_stage == SOURCE_RESOLVER) {
-                http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Version"),"1");
+                delivery_backend_version(ctx,HDR("X-UltraCache-Delivery-Public-Source-Version"),compact,&features);
                 http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Role"),
                     d->source_stage == SOURCE_RESOLVER ? "resolver-v1" : "parent-v1");
             } else {
@@ -960,7 +1014,7 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Role"));
             }
             if (d->source_projected && d->phase == D_PREPARE) {
-                http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Projection-Version"),"1");
+                delivery_backend_version(ctx,HDR("X-UltraCache-Delivery-Public-Source-Projection-Version"),compact,&features);
                 if (d->projection_header && !d->source_declined && d->source_stage != SOURCE_RESOLVER)
                     http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Projection"),d->projection_header);
                 else http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Projection"));
@@ -973,7 +1027,7 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                     d->source_unstable ? "unstable-public-projection" : "public-source-unavailable");
             else http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Fallback"));
             if (d->phase == D_PREPARE && !d->selection_entry && !d->reselect_attempted && !d->fragment_batch)
-                http_ForceHeader(ctx->http_bereq,h_reselect_version,"1");
+                delivery_backend_version(ctx,h_reselect_version,compact,&features);
             else http_Unset(ctx->http_bereq,h_reselect_version);
             if (d->manifest && !d->guest_complete) {
                 if (!backend_task_header(task,ctx->http_bereq,h_manifest,d->manifest))
@@ -981,13 +1035,13 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
             }
             else http_Unset(ctx->http_bereq,h_manifest);
             if (d->selection_entry && d->phase == D_PREPARE) {
-                http_ForceHeader(ctx->http_bereq,h_selection_version,"1");
+                delivery_backend_version(ctx,h_selection_version,compact,&features);
                 http_ForceHeader(ctx->http_bereq,h_selection_policy,d->selection_policy);
                 http_ForceHeader(ctx->http_bereq,h_wordpress_policy,d->wordpress_policy);
                 http_ForceHeader(ctx->http_bereq,h_selection_actions,d->selection_actions);
                 http_ForceHeader(ctx->http_bereq,h_selection_scope,d->selection_scope);
                 if (d->guest_requested && d->source_stage != SOURCE_CAPTURE && d->source_stage != SOURCE_RESOLVER) {
-                    http_ForceHeader(ctx->http_bereq,h_guest_version,"1");
+                    delivery_backend_version(ctx,h_guest_version,compact,&features);
                     http_ForceHeader(ctx->http_bereq,h_guest_policy,d->guest_policy);
                     http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Guest-Publication-Canonical-URL"),d->guest_canonical);
                 } else {
@@ -1005,6 +1059,11 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 ((d->resolver_cookie && *d->resolver_cookie) || (!d->resolver_cookie && d->cookie)))
                 http_ForceHeader(ctx->http_bereq,H_Cookie,delivery_personal_cookie(d));
             else http_Unset(ctx->http_bereq,H_Cookie);
+            if (compact) {
+                snprintf(wire,sizeof(wire),"1.%08x",features);
+                if (!backend_task_header(task,ctx->http_bereq,h_backend_features,wire))
+                    d->failed = header_failed = 1;
+            }
         }
     }
     pthread_mutex_unlock(&lock);
@@ -1136,7 +1195,7 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
                     }
                     *owned_tail = f; owned_tail = &f->next;
                 }
-                /* Keep resolver→actual response cookie chronology without
+                /* Keep resolver-to-actual response cookie chronology without
                  * copying the streaming private body or replaying sources. */
                 http_Unset(ctx->http_beresp,H_Set_Cookie); http_Unset(ctx->http_beresp,h_set_cookie2);
             }

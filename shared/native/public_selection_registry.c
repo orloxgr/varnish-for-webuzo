@@ -36,6 +36,7 @@ struct public_declaration {
     char *site, *host, *scope, *wordpress_policy, *names, *guest_policy;
     unsigned public_source;
     unsigned public_projection;
+    unsigned backend_features;
     unsigned parent_enabled; /* metadata/fragment authority may remain active */
     struct guest_input_publication *guest_inputs[BUCKETS]; /* publication metadata, no visitor state */
 };
@@ -89,6 +90,25 @@ static struct public_declaration *public_declaration_for_url(const char *site, c
             delivery_selection_scope_matches(p->scope,url)) { selected = p; longest = length; }
     }
     return selected;
+}
+/* Caller holds the registry lock. The longest application boundary wins;
+ * an ancestor never enables compact input for an unnegotiated child. */
+static int delivery_compact_backend_locked(const struct continuation *d) {
+    const struct public_declaration *p;
+    if (!d || !d->site || !d->host || !d->url) return 0;
+    p = public_declaration_for_url(d->site,d->host,d->url);
+    return p && p->backend_features &&
+        (!d->wordpress_policy || !strcmp(p->wordpress_policy,d->wordpress_policy)) &&
+        (!d->selection_scope || !strcmp(p->scope,d->selection_scope));
+}
+VCL_BOOL vmod_selection_backend_features(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    const struct public_declaration *p;
+    int available;
+    (void)ctx;
+    if (!site || !host || !delivery_selection_scope_valid(scope)) return 0;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->backend_features;
+    pthread_mutex_unlock(&lock); return available;
 }
 static int public_policy(const char *s) {
     size_t i;
@@ -177,6 +197,8 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         next->wordpress_policy = strdup(wordpress_policy); next->names = public_names(names);
         next->guest_policy = strdup(guest_policy ? guest_policy : "");
         next->parent_enabled = enabled;
+        next->backend_features = delivery_header_equals(ctx->http_req,
+            HDR("X-UltraCache-Public-Selection-Backend-Features-Version"),"1");
         next->public_source = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Public-Source-Version"),"1");
         next->public_projection = delivery_header_equals(ctx->http_req,

@@ -234,6 +234,12 @@ the required frontend scope, exact resolver names and WP identity, never values.
 An empty names list is an application boundary without an active resolver.
 Enabled false removes only that exact scope. Ordinary probes do not call it.
 
+$Function BOOL selection_backend_features(STRING site, STRING host, STRING scope)
+$Restrict vcl_recv vcl_synth
+
+Whether the exact authenticated application declaration accepts compact v1
+backend feature flags. No browser hint can opt an application in.
+
 $Function STRING selection_names(STRING site, STRING host, STRING scope)
 $Restrict vcl_recv vcl_synth
 
