@@ -5,6 +5,20 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.30 — 2026-11-29
+
+- Reduce owned prepare header pressure by removing redundant internal key and
+  Warm discovery carriers, preserving credentials and authenticated bindings.
+- Negotiate optional compact backend feature flags through the existing
+  authenticated application registration, scoped to the exact site/host/scope.
+  Earlier plugins and unnegotiated scopes keep legacy headers.
+- Encode only feature flags; preserve separate request, manifest, policy and
+  mutation authorization. Strip browser-supplied compact input at ingress.
+- Verify the real portable PHP reader, scoped negotiation and native transport
+  with unchanged Varnish limits. The qualified compact cold fixture uses at
+  most 50 of 59 real backend header slots. Full WordPress Warm/browser and live
+  installation acceptance remain separate.
+
 ## 0.13.29 — 2026-11-28
 
 - Give PHPSESSID and __Secure-PHPSESSID Shared bundled defaults in Basic and
