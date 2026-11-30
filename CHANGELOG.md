@@ -5,6 +5,20 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.34 — 2026-11-30
+
+- Allow the first cold Shared-cookie visit to fill a complete public guest
+  object through the application's declared source/projection capabilities.
+  Authenticated provider-input equality remains required; a later Shared
+  visitor can reuse the complete guest HIT without an origin request.
+- Refill an authenticated cold projected snapshot directly instead of looking
+  up an older parent after a declined guest attempt. Preserve original-input
+  personal fallback, exact source/manifest/owner bindings and the existing
+  restart budget. No guest proof is inferred from a Shared classification.
+- Cover complete guest reuse, declined guest delivery, legacy publication
+  reselection, unavailable capabilities, unsupported provider recipes,
+  invalid manifests, public variant keys and concurrent visitor isolation.
+
 ## 0.13.33 — 2026-11-30
 
 - Fix the first Shared-cookie visit failing with HTTP 503 after a guest-namespace
