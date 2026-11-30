@@ -54,6 +54,23 @@ from this transport. Public browser headers cannot impersonate it.
 
 ## Materialized defaults without a wire-schema change
 
+The current `2026.11.30.1` UltraCache mode is `shared-public-html`. All unmatched
+request and response cookie names use Shared, whether recognized or not. Its
+bundled executable projection has only the three Private authentication/password
+prefixes `wordpress_logged_in_`, `wordpress_sec_` and `wp-postpass_`. Explicit
+central/site rules remain authoritative. Neutral Shared defaults are omitted
+from new UltraCache targets; Basic's paired actions and projection stay unchanged.
+Application private/no-store, authentication and route protections remain.
+
+Before a new-mode apply to a configured signed UltraCache target, authenticate
+the existing status response and require
+`capabilities.cookieDefaultsMode: "shared-public-html"` alongside
+`scopedCookiePolicies: true`. Do not add a mandatory WordPress connection to
+unconnected native profiles. Basic targets, clear/disconnect and old journal
+recovery do not acquire this new-mode requirement.
+
+### Historical bundle context
+
 The `2026.11.20.2` bundle changes only `woocommerce_recently_viewed` from
 Private to Shared. This shares the public parent; it does not generate a history
 cookie, supply a private widget or grant consent. WordPress owns actual history
@@ -82,11 +99,13 @@ The `.9` profile differences also include the YITH wishlist exact/prefix
 (`.8`) and the Recently Viewed exact choice: Basic Private, UC Shared. Currency
 and country variants remain separate public representations in both profiles.
 
-Current `.10` also makes the three WooCommerce cart/session choices Basic
+Bundle `2026.11.20.10` also made the three WooCommerce cart/session choices Basic
 Private: exact `woocommerce_items_in_cart`, exact `woocommerce_cart_hash`,
 prefix `wp_woocommerce_session_`. UC/WP stays Shared with its application-owned
 private mini-cart. This follows a real native Woo cart counterexample without UC,
 not a hidden cookie veto. Manual choices and independent reset remain unchanged.
+
+### Current projection and signed transport
 
 The panel edits both columns independently. Central and website choices use the
 same pair. A null manual field means that column has no local override; Reset
@@ -98,21 +117,33 @@ site > central > bundled, with exact/longest-prefix priority inside each scope.
 For connected apply, native adapters call
 `materialized_snapshot(central,site,profile)` after selecting the domain profile.
 The signed protocol remains schema 1: `central` contains only that profile's
-concrete bundled defaults underneath admin choices, and `site` only its concrete
-site choices. No dual metadata crosses the existing signed control wire. The
+executable bundled defaults underneath admin choices, and `site` only its concrete
+site choices. New UltraCache materialization includes three bundled Private
+rules plus explicit choices; it does not resend neutral Shared rows as generated
+central overrides. Basic retains its previous materialization. No dual metadata
+crosses the existing signed control wire. The
 application executes exactly this frozen managed snapshot. Standalone WordPress
 builds its concrete schema-1 defaults from the UltraCache column of the common
-schema-2 JSON. No frontend JSON lookup or new protocol/capability is required.
+schema-2 JSON. The signed schema and digest algorithm are unchanged; the new
+mode capability is checked through the existing authenticated status response.
+There is no frontend JSON lookup or reverse synchronization protocol.
 
 IDs/descriptions are metadata. Request and response compilers, UI inherited/reset
 metadata, native execution digests and targeted invalidation all select the same
 column. Changing Basic alone does not alter UltraCache's execution/digest, or vice
 versa. Existing journal snapshots and empty disconnect/rollback remain schema 1.
-A nonempty committed application snapshot stays authoritative until its next
-ordinary signed commit, even when the application code has newer defaults.
+A committed application snapshot remains frozen for signed digest/recovery.
+WordPress's upgrade may retire exactly identified historical generated CENTRAL
+rows through its existing policy transaction, worker lock and invalidation
+publication. Edited/custom central rows and all site rows are retained. The
+native panel retains raw explicit choices and publishes a new forward target;
+it never silently strips rows from an old signed request or journal on read.
+Interrupted WordPress publication resumes its pending invalidation before the
+migration is marked complete. No recurring purge-on-read is introduced.
 
 `automatic` remains accepted for old snapshots/recovery. New native targets
-materialize it to an identical/covering bundled match or Variant, never the first
+materialize it to an identical/covering bundled match or the selected profile's
+fallback (Basic Variant, UltraCache Shared), never the first
 child of a prefix. New editors offer Shared/Variant/Private only. Unicode match
 lengths sort by UTF-8 bytes in all consumers. Literal names must be nonempty,
 trimmed and exclude controls/DEL, ; = double quotes and braces; every consumer
@@ -135,7 +166,9 @@ longest prefix applies within a scope. Core application privacy still wins.
 A reply identifies `ok`, integer `protocol`, `operation`, `requestId`, `host`,
 and the actual `activeDigest`; prepare/commit also identify `targetDigest`.
 Errors identify their concrete stage without echoing tokens or private values.
-Status capabilities describe actual available consumers.
+Status capabilities describe actual available consumers. The Shared public HTML
+mode is acknowledged only by a supporting plugin; provider recognition or a
+browser-supplied header cannot grant this capability.
 An authenticated error may include a literal `code` (lowercase letters, digits,
 underscores or hyphens, starting with a letter). The native error retains that
 specific cause with the stage and HTTP status; it does not echo free-form origin
@@ -167,6 +200,12 @@ Prepare validates/stages, native VCL compiles, the application commits through
 its existing settings transaction, native VCL activates, and the affected site
 cache is invalidated after both sides apply. Native settings are then committed.
 No unrelated purge, media cleanup, hidden warm or website scan is introduced.
+
+Record the optional new-mode requirement only on newly planned UltraCache apply
+operations to configured signed targets. Verify it before prepare/commit.
+Persisted legacy operations without that marker keep their original snapshots,
+digests and rollback meaning; do not infer a new requirement while recovering
+them. The capability check does not rewrite the signed body or digest algorithm.
 
 Ordinary inventory reads do not contact WordPress. Explicit cookie Save resyncs
 the selected connected site(s), even if the local files look unchanged; archive

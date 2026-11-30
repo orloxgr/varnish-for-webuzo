@@ -14,6 +14,22 @@ host/backend/token isolation. `header` comes from the ABI-matching official
 
 ## Local cookie catalogue
 
+### Current profile defaults
+
+Revision `2026.11.30.1` makes Shared public HTML the UltraCache fallback for all
+unmatched request and response cookie names, including unrecognized providers.
+Its executable bundled defaults are only the Private prefixes
+`wordpress_logged_in_`, `wordpress_sec_` and `wp-postpass_`. Neutral Shared rows
+remain descriptive/editable catalogue data rather than thousands of runtime
+selectors. Basic retains its previous reviewed actions and functional remainder.
+
+Explicit site and central rules retain their ordered precedence. Application
+privacy/no-store, authentication and private routes remain independent; the
+separate Aggressive HTTP override retains its existing semantics. Provider
+recognition, changed identifiers and scan proposals do not automatically create
+variants or private requests. Cookie consent and issuance remain provider-owned.
+The default itself adds no issuer or frontend helper.
+
 ### Anonymous aggressive HTML and CMS routing
 
 `aggressive.py`, `cms_routes.py`, `cms_discovery.py`, `cms_metadata.py` and
@@ -69,14 +85,16 @@ The shared `cookie-policies.json` is the reviewed execution catalogue, schema 1.
 markers for explicit development/metadata consumers. The historical
 `varnishPrivate`, `varnishCart`, and `varnishTrackingIgnore` groups do not run
 a second request/response classifier in the generated runtime VCL. Their
-reviewed proposals feed the ordinary bundled defaults below saved choices.
+reviewed proposals describe Basic defaults and editor evidence. UltraCache uses
+the Shared fallback and its three auth/password defaults below saved choices.
 Exact and prefix cookie names are case-sensitive and escaped as literal PCRE.
 No recognition category grants an executable policy or a cookie issuer.
 
 The catalogue distinguishes HTML effect, key role, issuer, independent-delivery
 support, consent, and cookie attributes. An unsupported independent issuer does
-not disable an existing cookie's request policy. Unknown cookies keep existing
-HTTP behavior. Removing tracking variation never removes those cookies from
+not disable an existing cookie's request policy. Basic keeps its existing
+unknown-cookie HTTP behavior; UltraCache uses Shared for unmatched names.
+Removing tracking variation never removes those cookies from
 the origin request and never grants permission to replay personal Set-Cookie.
 
 `cookie-recognition/recognition.json` is an attributed, revision-pinned Open
@@ -114,21 +132,26 @@ The API is `normalize(value)`, `table(database,catalogue,central=None,site=None)
 and their inherited/reset metadata; compilation selects one before precedence. `table` includes the proposal separately
 from the actual action, origin/scope, inherited action, local snapshot, confidence
 and reason. Recognition rows and their bundled executable choices are versioned together.
-New names outside the versioned bundle are `scope=recognition, active_rule=false`
-with a concrete proposal, never falsely labelled as applied. A local choice
-activates them through the ordinary save transaction.
-All bundled rows have concrete executable decisions; confidence is
-an evidence label, not an activation switch. Reset removes the local snapshot.
+In Basic, new names outside the versioned bundle are recognition-only proposals
+until a local choice is applied. In UltraCache, unmatched names already follow
+the Shared mode default; inherited/reset metadata must report that behavior
+without overriding an explicit or inherited Variant/Private choice. All bundled
+rows retain concrete paired actions, but neutral UltraCache Shared rows need
+no executable selector. Confidence is evidence, not an activation switch.
+Reset removes only the local snapshot for the selected column.
 Legacy stored `automatic` is accepted for rollback compatibility, but `concrete`
-resolves it to an identical/covering default, otherwise Variant. A prefix never
+materializes new choices to an identical/covering default or that profile's
+fallback (Basic Variant, UltraCache Shared). A prefix never
 uses its first child's decision. New editors offer only the three concrete actions.
 
 `cookie_defaults.py` builds the defaults from pinned `cookie-assessments.json`
 and the reviewed catalogue. The generated `cookie-defaults.json` is the identical
 schema-2 paired-action rule snapshot for independent consumers, with version/sourceRevision
 metadata outside the inner settings. `materialize(central,profile)` selects the
-column and flattens admin choices above defaults into the existing concrete
-schema-1 wire. `active(central,site,profile)` resolves site above that projection. Within
+column and flattens admin choices above its executable defaults into the existing
+concrete schema-1 wire. UltraCache therefore sends three bundled Private rules
+plus explicit choices; Basic keeps its prior projection. `active(central,site,profile)`
+resolves site above that projection. Within
 scope sort exact first, longest UTF-8 byte length first, literal name then ID.
 Empty internal pair/variant headers are unset after normalization: an empty
 header must not add a hash dimension that an authenticated soft purge cannot
@@ -139,13 +162,17 @@ a different action, preserving selector specificity without per-record blocks. A
 `defaults_vcl()` once at top level and call `compile_vcl(...,chain_defaults=True)`
 for explicit site/admin choices. The latter initializes a working header, consumes
 explicit pairs first, calls the common defaults on the remainder, then finalizes
-once. Thus even different per-site overrides never duplicate the entire bundle.
+once. After explicit Variant accumulation and Private decisions, UltraCache
+discards its unmatched internal remainder as Shared. The real origin Cookie
+is unchanged. Thus different overrides never duplicate the entire bundle.
 Identical local dispatch bodies can additionally be grouped by site identity.
 
 Native state records `cookie_defaults_version` for display and a metadata-free
 `cookie_defaults_digest` from `cookie_defaults.fingerprint()` for execution.
 A changed executable bundle synchronizes connected applications and invalidates
-site caches transactionally; a text/version-only edit does not.
+site caches transactionally; a text/version-only edit does not. Profile execution
+fingerprints keep Basic unchanged when only UltraCache defaults change. The
+UltraCache fingerprint includes `shared-public-html` mode semantics.
 Keep descriptions/IDs out of the effective digest. Upstream recognition updates
 still cannot change this version or activate new category-derived rules.
 
@@ -181,8 +208,10 @@ native account authorization, CSRF and transactional load/use/rollback.
 ### Application-owned public Cookie variation
 
 An independent WordPress cache must expose `Vary: Cookie` for its public variants
-to generic proxies. Our native adapter can avoid varying on unrelated automatic
-cookies only with a matching explicitly connected contract:
+to generic proxies. Each native profile retains its own cookie projection:
+Basic includes its functional remainder, while UltraCache uses Shared fallback
+and explicit variants. Proof that an origin owns the complete Cookie Vary
+decision still requires a matching explicitly connected contract:
 
 - `cookie_control.cache_contract(configuration,host,aliases,central,site)` returns
   the effective digest for every explicitly connected policy, including
@@ -197,8 +226,10 @@ selected cookie pairs already participate in `scp_cookie_hash`. Downstream
 delivery still includes the origin's `Vary: Cookie`. A valid different origin
 digest retains literal native `Vary: Cookie`: an older Shared or tracking-ignore
 projection cannot describe a newer application policy. These representations
-still cache normally. Unknown/mixed provenance and Basic without the optional
-connection retain the existing functional Cookie Vary handling.
+still cache normally. Unknown/mixed provenance retains the existing provenance
+checks; Basic without the optional connection keeps its functional Cookie Vary
+handling. No connection is required merely to select the native UltraCache
+fallback; configured signed targets use the mode capability preflight below.
 Origin private/no-store remains authoritative, Shared response fields use the
 request-owned handoff, and the
 original request Cookie reaches the application unchanged. Incoming browser
@@ -216,8 +247,24 @@ Applications/providers own cookie creation, renewal, deletion and actual consent
 `cookie_admin.response_rules()` uses the same ordered site > central > bundled
 choices and exact/prefix resolution as requests, with core authentication/cart
 privacy first. An otherwise public, fresh response can cache only if every
-Set-Cookie name resolves to Shared. Mixed Private/Variant/unknown names retain
-the original uncached response. No cookie values enter generated rules.
+Set-Cookie name resolves to Shared. Explicit Private/Variant matches retain the
+original uncached response in both profiles. Unmatched response names retain
+Basic's existing behavior, but use Shared in UltraCache; an unfamiliar name alone
+does not require a variant, private response or continuation. No cookie values
+enter generated rules.
+
+The native `detach` function has an optional `default_shared` boolean, false for
+existing callers. Adapters enable it only for the UltraCache response profile.
+Ordered explicit matches still win; Shared fallback never overrides Private or
+Variant. The whole response is retained if any field is ineligible, rather than
+partially promoting personal fields into an object.
+
+New applies to configured signed WordPress targets require an authenticated
+`capabilities.cookieDefaultsMode` equal to `shared-public-html`. This is not a
+mandatory integration for unconnected profiles. Legacy signed digests,
+transactions, clear/disconnect and rollback bodies retain their exact meaning;
+only a new forward materialization uses the new executable defaults. See
+[cookie control](COOKIE-CONTROL.md) for migration and recovery ownership.
 
 The common `cookie_handoff` VMOD binds a backend task to its originating client
 MISS using an internal identity removed before the origin request. It copies
