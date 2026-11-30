@@ -69,6 +69,22 @@ the existing status response and require
 unconnected native profiles. Basic targets, clear/disconnect and old journal
 recovery do not acquire this new-mode requirement.
 
+### Paired upgrade of active sites
+
+Use the currently installed adapter to bypass the affected sites before changing
+either component. Upgrade the supporting plugin and native adapter together,
+complete native policy activation through that panel's installer/apply path,
+then enable the sites again and perform the normal plugin capability and
+Clear/Warm checks. Keep sites already bypassed in that state unless explicitly
+enabled by the operator.
+
+A new Shared/empty WordPress public projection with an older native Variant
+classifier can fail `delivery_public_projection_candidate` validation. This can
+surface as HTTP 503 with a generic envelope diagnostic after a valid resolver
+response. The remedy is the matching activated native policy, not merely newer
+source files. The new-mode capability gate protects configured forward applies;
+it does not make an actively mixed old/new pair compatible during deployment.
+
 ### Historical bundle context
 
 The `2026.11.20.2` bundle changes only `woocommerce_recently_viewed` from

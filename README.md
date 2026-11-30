@@ -26,6 +26,13 @@ No WordPress plugin is installed automatically. **UltraCache requires the
 compatible WordPress plugin**, configured as described below. The optional
 separate WordPress purge connector serves a different purpose.
 
+For an **active UltraCache site upgrade**, disable that site's Varnish checkbox
+and click **Save & Apply** before updating either component. Update UltraCache
+and this addon to matching builds, activate the addon and click **Refresh sites**,
+then enable the site again and run the plugin's capability and Clear/Warm checks.
+If an older addon cannot disable its last site, install **0.13.31** first to fix
+that operation. Leave sites already disabled until you choose to enable them.
+
 ## Basic and UltraCache profiles
 
 | | Basic | UltraCache |
