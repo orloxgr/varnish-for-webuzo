@@ -785,13 +785,13 @@ VCL_INT vmod_delivery_recv(VRT_CTX, struct vmod_priv *priv) {
     if (d->phase == D_RETURN && ctx->req->restarts == d->restart+(d->selection_entry ? 1 : 2)) {
         struct guest_request *g = guest_context(ctx);
         if (g) g->filling = 0;
-        /* A verified conflict already selected and captured the current
-         * publication. Fill that exact snapshot in the ordinary namespace
-         * now, rather than looking up the rejected parent and spending
-         * another restart to reach the same bound recovery path. This belongs
-         * only to this request's authenticated, one-shot reselection. */
-        if (d->reselect_attempted && d->selection_entry && d->recovery_ready &&
-            !d->recovery_sent && !d->failed)
+        /* A verified reselection or a cold projected selection already owns
+         * the current publication. Fill its authenticated snapshot directly:
+         * an older ordinary parent may still exist after a guest MISS or
+         * guest decline, and looking it up spends another recovery restart.
+         * Pre-lookup variant selections retain their ordinary HIT lookup. */
+        if ((d->reselect_attempted || (d->cold_entry && d->source_projected && d->snapshot_ready)) &&
+            d->selection_entry && d->recovery_ready && !d->recovery_sent && !d->failed)
             VRT_l_req_hash_always_miss(ctx,1);
         d->phase = D_READY;
         return 0;
