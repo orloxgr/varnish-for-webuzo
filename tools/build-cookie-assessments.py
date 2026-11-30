@@ -36,7 +36,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, help='Pinned upstream open-cookie-database.csv')
     parser.add_argument('--revision', help='Upstream commit containing this source CSV')
-    parser.add_argument('--version', default='2026.11.28.1', help='Editorial assessment version')
+    parser.add_argument('--version', default='2026.11.30.1', help='Editorial assessment version')
     parser.add_argument('--output', type=Path, help='Versioned concrete editorial default JSON')
     parser.add_argument('--defaults-only', action='store_true', help='Regenerate defaults from existing pinned assessments and reviewed catalogue, without CSV changes')
     args = parser.parse_args()
@@ -69,7 +69,7 @@ def main():
             entry['reason'] += ' Editorial correction: surrounding whitespace in the source cookie name is not part of the literal match.'
         basic=entry.pop('proposal')
         reviewed_uc=_proposal(match,catalogue,'ultracache')
-        entry['actions']={'basic':basic,'ultracache':reviewed_uc['proposal'] if reviewed_uc else basic}
+        entry['actions']={'basic':basic,'ultracache':reviewed_uc['proposal'] if reviewed_uc else 'shared'}
         if source['Data Controller']:
             entry['dataController'] = source['Data Controller']
         assert source['ID'] not in records

@@ -5,6 +5,23 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.32 — 2026-11-30
+
+- Default UltraCache cookies, including unknown names, to shared public HTML.
+  Only the three WordPress authentication/password prefixes remain executable
+  bundled Private rules. Preserve explicit central/site choices and application
+  authentication, private/no-store and route protections. Basic is unchanged.
+- Detach Shared response cookies before storage and return their original fields
+  only to the client that caused the fetch. Later HITs never replay those values.
+  Providers retain their normal cookie/consent behavior.
+- Require authenticated `cookieDefaultsMode: shared-public-html` for new applies
+  to configured signed WordPress targets. Existing transaction recovery and
+  rollback retain their exact legacy snapshots; no mandatory connection is added.
+- Refresh/invalidate changed UltraCache policies through the existing transaction
+  while preserving Basic's execution fingerprint. Update inherited/reset labels.
+- Verify native unknown-cookie HIT reuse, owner-only Set-Cookie delivery,
+  explicit variants/privacy, Basic compatibility and signed-target negotiation.
+
 ## 0.13.31 — 2026-11-30
 
 - Fix disabling the last enabled site: emit the protocol cookie helper with

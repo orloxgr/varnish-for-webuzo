@@ -106,6 +106,12 @@ Use **Additional bypass paths** for custom private URLs and protected assets.
 The editor provides **separate Basic and UltraCache columns**, centrally and per
 site. Site choices override central choices; Reset returns to the inherited rule.
 
+UltraCache shares public HTML across cookies by default, including unknown
+names. Only WordPress login/security/password prefixes have bundled Private
+rules. Explicit Variant/Private choices and application privacy still apply.
+Basic keeps its existing cookie defaults. Providers own their normal cookie
+creation and consent flow; cookie values are never replayed from shared HTML.
+
 - **Shared HTML:** omit this cookie's variation from shared HTML selection while
   preserving its real browser/application delivery.
 - **Public variant:** use its value to select a separate public representation.

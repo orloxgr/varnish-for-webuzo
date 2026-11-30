@@ -60,7 +60,8 @@ class CookieWireContract(unittest.TestCase):
         for name in ('woocommerce_items_in_cart','woocommerce_cart_hash',
                      'wp_woocommerce_session_shop','woocommerce_recently_viewed'):
             self.assertEqual(response_action(admin.response_rules(profile='basic'),name),'private')
-            self.assertEqual(response_action(admin.response_rules(profile='ultracache'),name),'shared')
+            # Neutral Shared defaults are implicit in the UC native fallback.
+            self.assertIsNone(response_action(admin.response_rules(profile='ultracache'),name))
 
     def test_saved_choices_override_former_mandatory_roles_in_both_directions(self):
         for name in ('wordpress_logged_in_demo', 'PHPSESSID', 'wp_woocommerce_session_shop',

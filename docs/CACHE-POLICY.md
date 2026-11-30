@@ -18,8 +18,9 @@ Anonymous public pages, products, searches, REST GET and AJAX GET responses can
 be stored and reused. REST paths, `s=`, `ref=` and `XMLHttpRequest` are not
 blanket exclusions. Functional query strings remain part of the cache key.
 Named campaign parameters are removed only from a separate internal lookup key.
-The original request URL is preserved for the origin and browser analytics. Referral parameters are retained;
-referral responses that set cookies reach the origin on every request.
+The original request URL is preserved for the origin and browser analytics.
+Referral parameters are retained. Cookies alone do not prove that a public
+UltraCache response needs a different representation.
 
 ## Personal requests
 
@@ -60,9 +61,10 @@ Explicit codec q=0 refusals remain separate. Unusual codec parameters keep raw
 matching. Missing or client-supplied response-contract headers do not enable
 this optimization.
 
-Static and dynamic HTML both use an analytics-only Cookie variant key.
-Functional/unknown cookies, including locale, consent and currency, are retained.
-The stored HTML contract does not remove those Cookie differences. A dynamic
+Basic retains its existing functional Cookie variation. UltraCache defaults to
+common public HTML for recognized and unknown cookies; only explicit Variant
+choices add cookie values to the public key. Explicit Private choices and
+WordPress authentication/password prefixes bypass shared HTML. A dynamic
 `X-Ultra-Cache: STORE` response keeps its original Accept variation. Other
 dimensions, including Accept-Language, are preserved. The original Vary is restored for
 the browser and downstream caches. Client-supplied internal variant headers
@@ -77,10 +79,17 @@ request needed a fetch; the header does not claim to distinguish eviction,
 purge, expiry and a never-fetched representation. Native Varnish logs contain
 that transaction detail.
 
-Origin responses with private/no-store/no-cache instructions, Set-Cookie, Vary `*`,
+Origin responses with private/no-store/no-cache instructions, Vary `*`,
 or incomplete standalone bodies are not stored. Error statuses follow native/origin
 freshness rather than a separate addon status veto. Site/account, hostname
 and HTTP/HTTPS boundaries and scoped invalidation remain independent of presets.
+
+UltraCache detaches Shared response Set-Cookie fields, including unmatched names,
+before storing public HTML. Those fields are returned only to the client that
+caused the origin fetch, never stored or replayed to another visitor on a HIT.
+An explicit response Variant/Private still prevents this shared admission.
+Basic retains its existing response-cookie classification. Providers retain
+their ordinary browser/application cookie and consent behavior.
 
 ## Freshness and grace
 

@@ -318,9 +318,9 @@ VCL_VOID vmod_bind(VRT_CTX, struct vmod_priv *priv, VCL_STRING key) {
 
 /* First matching rule wins, exactly as in cookie_admin.active(). Never parse
  * cookies by splitting on comma: Expires and extension attributes may use it. */
-static int shared_name(const char *rules, const char *name, size_t len) {
+static int shared_name(const char *rules, const char *name, size_t len, int default_shared) {
     const char *p = rules;
-    if (!p) return 0;
+    if (!p) return default_shared;
     while (*p) {
         const char *end = strchr(p, '\n');
         const char *action = strchr(p, '\t');
@@ -334,10 +334,10 @@ static int shared_name(const char *rules, const char *name, size_t len) {
             return action - p == 6 && !memcmp(p, "shared", 6);
         p = *end ? end + 1 : end;
     }
-    return 0;
+    return default_shared;
 }
 
-VCL_BOOL vmod_detach(VRT_CTX, struct vmod_priv *priv, VCL_STRING rules, VCL_BOOL background) {
+VCL_BOOL vmod_detach(VRT_CTX, struct vmod_priv *priv, VCL_STRING rules, VCL_BOOL background, VCL_BOOL default_shared) {
     struct task *task = priv->priv;
     struct fields *first = NULL, **tail = &first;
     unsigned i;
@@ -349,7 +349,7 @@ VCL_BOOL vmod_detach(VRT_CTX, struct vmod_priv *priv, VCL_STRING rules, VCL_BOOL
         const char *name = strchr(line, ':') + 1;
         while (*name == ' ' || *name == '\t') ++name;
         const char *eq = strchr(name, '=');
-        if (!eq || !shared_name(rules, name, (size_t)(eq - name))) goto retained;
+        if (!eq || !shared_name(rules, name, (size_t)(eq - name), default_shared)) goto retained;
         if (!background) {
             struct fields *field = calloc(1, sizeof(*field));
             if (!field) goto retained;

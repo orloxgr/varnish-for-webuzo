@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from cookie_catalogue import validate, load_catalogue
-from cookie_defaults import NAME, valid_name, defaults, assessment, bundle, rule_for
+from cookie_defaults import NAME, valid_name, defaults, executable_defaults, assessment, bundle, rule_for
 
 ACTIONS = ('automatic', 'shared', 'variant', 'private')
 IDENTITY = re.compile(r'[A-Za-z0-9][A-Za-z0-9:._-]*')
@@ -141,7 +141,7 @@ def materialize(central=None,profile='basic'):
     """Flatten our defaults below admin choices into the existing wire schema."""
     return _legacy_normalize({'schemaVersion':1,'rules':[
         {key:row[key] for key in ('id','match','description','action')}
-        for row in resolve(defaults(),concrete(central),profile)]})
+        for row in resolve(executable_defaults(profile),concrete(central),profile)]})
 
 
 def active(central=None,site=None,profile='basic'):
@@ -320,6 +320,19 @@ def _table(database, catalogue, central=None, site=None,profile='basic'):
         # valid HTTP token. Invalid upstream notation remains visible metadata.
         row['valid_match'] = valid_name(row['match']['value'])
         row['active_rule'] = bool(winner or rule_for(row['match']))
+        if profile=='ultracache' and not winner and assessment(row['match'],profile)=='shared':
+            row.update(reason='UltraCache shares public HTML by default. Provider recognition is descriptive; only explicit cookie choices add variants or bypass.',
+                       confidence='mode-default',active_rule=True)
+            if row['scope']=='recognition':row['scope']='bundled'
+        if profile=='ultracache' and not row['inherited_active_rule']:
+            row['inherited_scope']='bundled';row['inherited_active_rule']=True
+            row['reset_metadata'].update(reason='UltraCache shares public HTML by default unless an explicit choice applies.',
+                                         effective_action='shared',active_rule=True)
+        # This existing editor field selects the reset action. It must never
+        # replace an inherited explicit Variant/Private or an auth default.
+        row['mode_default_action']=('shared' if profile=='ultracache' and
+            row['inherited_scope']=='bundled' and row['inherited_action']=='shared' else None)
+        row['reset_metadata']['mode_default_action']=row['mode_default_action']
         row['default_version'] = bundle()[1]['version'];row['default_profile']=profile
         row['policy_behavior'] = {'shared':'Shares public HTML across visitors. Preserves original provider cookies without storing or replaying their values.', 'variant':'Caches a separate public representation for each cookie value, including absence.', 'private':'Passes matching requests to the application without sharing their response.'}[row['action']]
         row['core_precedence'] = 'HTTP authentication, private routes/actions and origin private/no-store are independent of cookie classification.'
@@ -334,7 +347,7 @@ def table(database,catalogue,central=None,site=None,profile='basic'):
     indexed={name:{r['id']:r for r in rows} for name,rows in tables.items()}
     fields=('action','proposal','scope','override','rule_id','inherited_action','inherited_scope',
             'inherited_active_rule','local_choice','reset_metadata','reset_proposal','active_rule',
-            'default_profile','default_version','effective_action','reason','core_precedence','policy_behavior')
+            'default_profile','default_version','effective_action','reason','core_precedence','policy_behavior','mode_default_action')
     result=tables[profile]
     for row in result:
         row['profile_actions']={name:{k:copy.deepcopy(indexed[name][row['id']][k]) for k in fields
@@ -374,7 +387,7 @@ def compile_vcl(central=None, site=None, *, chain_defaults=False,profile='basic'
 def defaults_vcl():
     """Emit once per program; explicit site rules consume their pairs first."""
     def body(profile):
-        return _compile_rules(resolve(defaults(),profile=profile),initialize=False,finish=False)
+        return _compile_rules(resolve(executable_defaults(profile),profile=profile),initialize=False,finish=False)
     # Emit this helper with its generated callers. With no enabled sites the
     # unconditional declaration would be unused, which VCC rejects.
     protocol = '''
@@ -460,6 +473,10 @@ def _compile_rules(rules, *, initialize=True, finish=True, chain_defaults=False)
     if chain_defaults:code.append('call scp_bundled_cookie_rules;')
     if finish:
         code.extend(['call scp_protocol_cookie_remainder;',
+                     # Explicit Variant pairs have already been accumulated;
+                     # Private matches have already passed. All remaining UC
+                     # cookies are Shared, including unknown provider names.
+                     'if (req.http.X-SCP-Profile == "ultracache") { unset req.http.X-SCP-Admin-Remaining; }',
                      'cookie_handoff.cookie_variant_finish();',
                      'if (req.http.X-SCP-Admin-Remaining == "") { unset req.http.X-SCP-Admin-Remaining; }',
                      _tidy('X-SCP-Admin-Variant'),

@@ -118,10 +118,11 @@ class NativeProfiles(unittest.TestCase):
         self.run_policy('ultracache',[origin('/page','shared',headers=['Vary: Accept-Encoding'],expect=['expect req.http.Cookie == <undef>'])],
             [get('/page','shared',cache='MISS'),get('/page','shared',['Cookie: _ga=first; consent=yes'],cache='HIT'),
              get('/page','shared',['Cookie: _ga=second; consent=no'],cache='HIT')])
-    def test_real_cookie_vary_still_separates_origin_responses(self):
+    def test_explicit_cookie_variant_still_separates_origin_responses(self):
         self.run_policy('ultracache',[origin('/page','A',['Vary: Cookie']),origin('/page','B',['Vary: Cookie'])],
             [get('/page','A',['Cookie: site_audience=A'],cache='MISS'),get('/page','B',['Cookie: site_audience=B'],cache='MISS'),
-             get('/page','A',['Cookie: site_audience=A'],cache='HIT')])
+             get('/page','A',['Cookie: site_audience=A'],cache='HIT')],
+            config={'cookie_policies':cookie_choices(('exact','site_audience','variant'))})
     def test_accept_variants_and_exact_purge_preserve_other_urls_and_accounts(self):
         accepts=(None,'text/html','application/xhtml+xml,text/html;q=0.9','application/json','application/xml','text/html;q=0,application/json')
         headers=lambda a:[] if a is None else ['Accept: '+a]

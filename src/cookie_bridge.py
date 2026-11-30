@@ -19,9 +19,12 @@ def snapshot(config, site):
 
 def operation(site, integration, policy, kind='apply'):
     client = cookie_control.Client(integration, site['domain'], site['token'], policy, aliases=site['names'])
-    return dict(site=site['id'], configuration=copy.deepcopy(integration), host=site['domain'],
+    item=dict(site=site['id'], configuration=copy.deepcopy(integration), host=site['domain'],
                 aliases=list(site['names']), token=site['token'], policy=copy.deepcopy(policy),
                 request_id=client.request_id, base_digest='', target_digest=client.target_digest, phase='new',kind=kind)
+    if kind=='apply' and site.get('profile','basic')=='ultracache':
+        item['required_cookie_defaults_mode']=cookie_defaults.MODE
+    return item
 
 
 def plan(previous, following, force_sites=()):
@@ -60,6 +63,9 @@ def prepare_item(item, journal, persist):
     result = client.call('status')
     if not isinstance(result.get('capabilities'),dict) or result['capabilities'].get('scopedCookiePolicies') is not True:
         raise cookie_control.ControlError('WordPress does not support scoped cookie policies')
+    required=item.get('required_cookie_defaults_mode')
+    if required and result['capabilities'].get('cookieDefaultsMode')!=required:
+        raise cookie_control.ControlError('Update UltraCache before applying shared public HTML cookie defaults')
     item.update(base_digest=client.base_digest, phase='preparing')
     persist(journal)  # Recovery must know the identity before remote staging.
     client.call('prepare')

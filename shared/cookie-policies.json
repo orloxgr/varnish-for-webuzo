@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "2026.11.28.1",
+  "version": "2026.11.30.1",
   "description": "Reviewed execution policies; recognition database categories do not authorize caching or cookie issuance. Consumer flags preserve existing defaults.",
   "unknownCookies": "preserve-existing-policy",
   "policies": [
@@ -1918,7 +1918,7 @@
       "sources": [],
       "actions": {
         "basic": "private",
-        "ultracache": "private"
+        "ultracache": "shared"
       }
     },
     {
@@ -2043,7 +2043,7 @@
       "sources": [],
       "actions": {
         "basic": "variant",
-        "ultracache": "variant"
+        "ultracache": "shared"
       },
       "description": "Resolved WCML client currency"
     },
@@ -2085,7 +2085,7 @@
       "sources": [],
       "actions": {
         "basic": "variant",
-        "ultracache": "variant"
+        "ultracache": "shared"
       },
       "description": "WCML currency language context"
     },
@@ -2130,7 +2130,7 @@
       ],
       "actions": {
         "basic": "variant",
-        "ultracache": "variant"
+        "ultracache": "shared"
       }
     },
     {
@@ -2174,7 +2174,7 @@
       ],
       "actions": {
         "basic": "variant",
-        "ultracache": "variant"
+        "ultracache": "shared"
       }
     },
     {
@@ -2218,7 +2218,7 @@
       ],
       "actions": {
         "basic": "variant",
-        "ultracache": "variant"
+        "ultracache": "shared"
       }
     },
     {
@@ -2262,7 +2262,7 @@
       ],
       "actions": {
         "basic": "variant",
-        "ultracache": "variant"
+        "ultracache": "shared"
       }
     },
     {
@@ -2351,7 +2351,7 @@
       ],
       "actions": {
         "basic": "private",
-        "ultracache": "private"
+        "ultracache": "shared"
       },
       "description": "Drupal HTTPS session cookie. The default is Private in both profiles; an explicit Shared HTML or Public variant choice uses the ordinary scoped cookie resolver."
     },
@@ -2395,7 +2395,7 @@
       ],
       "actions": {
         "basic": "private",
-        "ultracache": "private"
+        "ultracache": "shared"
       },
       "description": "Drupal HTTP session cookie. The default is Private in both profiles; an explicit Shared HTML or Public variant choice uses the ordinary scoped cookie resolver."
     },
@@ -2439,7 +2439,7 @@
       ],
       "actions": {
         "basic": "private",
-        "ultracache": "private"
+        "ultracache": "shared"
       },
       "description": "PrestaShop combined encrypted cookie can contain customer identity, authentication and cart state. The default is Private in both profiles; the site can explicitly select another action."
     },
@@ -2483,7 +2483,7 @@
       ],
       "actions": {
         "basic": "private",
-        "ultracache": "private"
+        "ultracache": "shared"
       },
       "description": "Joomla sets this login marker to logged_in after site login and deletes it on logout. The default is Private in both profiles; the selected cookie action remains overrideable."
     },
@@ -2527,7 +2527,7 @@
       ],
       "actions": {
         "basic": "private",
-        "ultracache": "private"
+        "ultracache": "shared"
       },
       "description": "Joomla uses this cookie to initiate remembered authentication. The default is Private in both profiles; the selected cookie action remains overrideable."
     },

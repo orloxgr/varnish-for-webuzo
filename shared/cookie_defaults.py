@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 
 NAME = re.compile(r'[^\x00-\x1f\x7f;="{}]+')
+MODE = 'shared-public-html'
 REFERENCES = {
  'cloudflare':'https://developers.cloudflare.com/fundamentals/reference/policies-compliances/cloudflare-cookies/',
  'wordpress':'https://developer.wordpress.org/advanced-administration/wordpress/cookies/',
@@ -119,12 +120,22 @@ def defaults():
     return copy.deepcopy(bundle()[0])
 
 
+def executable_defaults(profile='basic'):
+    """Shared is the UltraCache fallback, not thousands of inferred selectors."""
+    value=defaults()
+    if profile=='ultracache':
+        value['rules']=[row for row in value['rules'] if row['actions'][profile]!='shared']
+    return value
+
+
 def fingerprint(profile=None):
     """Execution identity, unaffected by an editorial text/version-only edit."""
     if profile is not None and profile not in ('basic','ultracache'):raise ValueError('Unknown cookie profile')
     def projection_for(name):
         return sorted((r['match']['kind'],r['match']['value'],r['actions'][name]) for r in bundle()[0]['rules'])
     projection=projection_for(profile) if profile else {name:projection_for(name) for name in ('basic','ultracache')}
+    if profile=='ultracache':projection={'mode':MODE,'rules':projection}
+    elif profile is None:projection['mode']=MODE
     return hashlib.sha256(json.dumps(projection,ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
 
 
@@ -141,7 +152,7 @@ def changed(before,after,profile='basic',before_profile=None):
 
 def assessment(match,profile='basic'):
     rule=rule_for(match)
-    return rule['actions'][profile] if rule else 'variant'
+    return rule['actions'][profile] if rule else ('shared' if profile=='ultracache' else 'variant')
 
 
 def rule_for(match):

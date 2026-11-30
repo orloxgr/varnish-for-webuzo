@@ -49,7 +49,7 @@ import cookie_handoff;
         # Response matching has no row-ID diagnostics. Identical literal action
         # lists can share one body while every site keeps its own request rules.
         condition=' || '.join('bereq.http.X-WV-Site == '+quoted(identity) for identity in identities)
-        response_rules.append('if ('+condition+') {\nif (cookie_handoff.detach({"'+rules+'"}, bereq.is_bgfetch)) {}\n}')
+        response_rules.append('if ('+condition+') {\nif (cookie_handoff.detach({"'+rules+'"}, bereq.is_bgfetch, bereq.http.X-SCP-Profile == "ultracache")) {}\n}')
     if cookie_groups:text.append(cookie_views.defaults_vcl())
     cms_rules=[]
     delivery_authorization=[]

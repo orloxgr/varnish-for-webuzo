@@ -17,9 +17,13 @@
 | Deployment | `src/service.py`, complete candidate VCL, native load/use, retained active startup VCL |
 
 Recognition categories alone do not grant a cache rule or a cookie issuer.
-Every bundled cookie has a concrete Shared, Variant or Private rule. Explicit
-central and site choices override these defaults within the existing core
-privacy checks. Recognition data and reviewed executable defaults ship together in plugin updates.
+Basic retains its concrete bundled Shared, Variant and Private choices.
+UltraCache uses Shared as the fallback for every unmatched cookie, including
+unknown names. Its only executable bundled rules are the Private prefixes
+`wordpress_logged_in_`, `wordpress_sec_` and `wp-postpass_`. Explicit central
+and site choices override these defaults within the existing application
+privacy checks. Recognition supplies descriptions, not inferred executable
+UltraCache variants. Data and defaults ship together in plugin updates.
 Existing central and site choices are retained. There is no independent database
 download action or updater service in the current addon.
 
@@ -77,17 +81,24 @@ existing site purge token authenticates both request and response. Normal
 inventory reads do not contact WordPress; an explicit Save also checks for
 application drift when the local snapshot is unchanged.
 
-The optional connection requires a compatible UltraCache consumer for the full
-bundled snapshot and literal cookie matches. Advertising the older scoped-policy
-capability alone does not establish that compatibility. The optional policy-sync connection is separate from profile selection: Basic
+New UltraCache applies to a configured signed target require its authenticated
+`cookieDefaultsMode: shared-public-html` capability. An older scoped-policy
+capability alone is insufficient. Basic, disconnects and legacy journal
+recovery keep their original protocol. This does not make the optional
+policy-sync connection mandatory for native profile selection: Basic
 needs no application companion, while the UltraCache profile requires its
 compatible WordPress plugin and publication/delivery capabilities.
 
-The application receives the concrete bundled rules plus central/site choices
+The application receives the profile's executable defaults plus central/site choices
 in the existing signed snapshot schema. Disconnect still sends an empty snapshot
 to restore the application baseline. A successful bundled-policy upgrade records
 its version, resynchronizes connected targets and invalidates the affected site
 caches through the existing transaction.
+
+Old signed snapshots and journal digests are never reinterpreted on read.
+The next successful forward transaction supplies the new materialized policy;
+explicit native editor choices remain intact. Basic's execution fingerprint
+does not change for this UltraCache-only default update.
 
 If the native inventory removes a connection's hostname from the site, that
 persisted connection is disabled without contacting its former endpoint. A new

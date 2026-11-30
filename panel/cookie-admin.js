@@ -194,7 +194,7 @@
       selectPage.checked = visible.length > 0 && visible.every(row => selected.has(row.id)); renderCount();
     }
     function actionName(action) { return action === 'application-contract' ? 'Public HTML with verified private fragments; otherwise PASS' : action === 'existing-policy' ? 'Existing handling; no active table rule' : ACTIONS[action]?.[0] || action || ''; }
-    function sourceName(row) { return row.active_rule === false ? 'Recognition only · proposal' : row.mode_default_action && !row.override ? 'Aggressive mode · anonymous session default' : row.scope === 'bundled' ? 'Bundled default' : row.scope === 'central' ? 'Central choice' : row.scope === 'site' ? 'Site choice' : row.override ? 'Saved override' : 'Bundled default'; }
+    function sourceName(row) { return row.active_rule === false ? 'Recognition only · proposal' : row.mode_default_action && !row.override ? 'UltraCache · shared default' : row.scope === 'bundled' ? 'Bundled default' : row.scope === 'central' ? 'Central choice' : row.scope === 'site' ? 'Site choice' : row.override ? 'Saved override' : 'Bundled default'; }
     function renderCount() { count.textContent = selected.size + ' selected'; const visible = pagination().visible; selectPage.checked = visible.length > 0 && visible.every(row => selected.has(row.id)); }
     async function load(id, saving = false) {
       if (busy) return;
