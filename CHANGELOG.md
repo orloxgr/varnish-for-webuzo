@@ -5,6 +5,14 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.31 — 2026-11-30
+
+- Fix disabling the last enabled site: emit the protocol cookie helper with
+  its generated callers, so Varnish accepts the disabled-site policy instead
+  of rejecting an unused subroutine and restoring the previous ON setting.
+- Verify native policy activation with disabled/unavailable sites and the
+  last-site ON/OFF/refresh/ON sequence in Basic and UltraCache.
+
 ## 0.13.30 — 2026-11-29
 
 - Reduce owned prepare header pressure by removing redundant internal key and

@@ -4,16 +4,6 @@ sub scp_admin_cookie_rules {
     @@COOKIE_ADMIN_RULES@@
 }
 
-# Unclassified UltraCache wire markers are protocol state, not origin HTML
-# variation. Explicit rules have already consumed their pairs, so this cannot
-# erase a saved Variant or bypass a saved Private choice.
-sub scp_protocol_cookie_remainder {
-    if (req.http.X-SCP-Profile == "ultracache") {
-        set req.http.X-SCP-Admin-Remaining = regsuball(req.http.X-SCP-Admin-Remaining,
-            "(^|;[[:blank:]]*)(esi_session|ultracache_esi_optin)=[^;]*", "");
-    }
-}
-
 sub scp_cookie_variation {
     # The origin still receives the complete Cookie header. Only an explicit
     # Vary: Cookie is keyed by the resolved functional remainder.

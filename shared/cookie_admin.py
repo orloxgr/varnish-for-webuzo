@@ -375,7 +375,20 @@ def defaults_vcl():
     """Emit once per program; explicit site rules consume their pairs first."""
     def body(profile):
         return _compile_rules(resolve(defaults(),profile=profile),initialize=False,finish=False)
-    return 'sub scp_bundled_cookie_rules {\nif (req.http.X-SCP-Profile == "ultracache") {\n'+body('ultracache')+'\n} else {\n'+body('basic')+'\n}\n}'
+    # Emit this helper with its generated callers. With no enabled sites the
+    # unconditional declaration would be unused, which VCC rejects.
+    protocol = '''
+# Unclassified UltraCache wire markers are protocol state, not origin HTML
+# variation. Explicit rules have already consumed their pairs, so this cannot
+# erase a saved Variant or bypass a saved Private choice.
+sub scp_protocol_cookie_remainder {
+    if (req.http.X-SCP-Profile == "ultracache") {
+        set req.http.X-SCP-Admin-Remaining = regsuball(req.http.X-SCP-Admin-Remaining,
+            "(^|;[[:blank:]]*)(esi_session|ultracache_esi_optin)=[^;]*", "");
+    }
+}
+'''
+    return protocol+'\nsub scp_bundled_cookie_rules {\nif (req.http.X-SCP-Profile == "ultracache") {\n'+body('ultracache')+'\n} else {\n'+body('basic')+'\n}\n}'
 
 
 def _compile_rules(rules, *, initialize=True, finish=True, chain_defaults=False):
