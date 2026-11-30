@@ -5,10 +5,14 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shlex
+import signal
 import stat
 import subprocess
 
 NGINX=Path('/usr/local/apps/nginx/sbin/nginx')
+NGINX_PID=Path('/var/run/nginx.pid')
+NGINX_CONFIG=Path('/usr/local/apps/nginx/etc/nginx.conf')
 VHOST=Path('/usr/local/apps/nginx/etc/conf.d/webuzoVH.conf')
 GLOBAL=Path('/usr/local/apps/nginx/etc/conf.d/custom.conf')
 CUSTOM=Path('/var/webuzo-data/nginx/custom/domains')
@@ -22,6 +26,39 @@ def run(*args,timeout=None):
     result=subprocess.run([str(a) for a in args],capture_output=True,text=True,env=ENV,timeout=timeout)
     if result.returncode:raise RuntimeError(result.stderr or result.stdout or 'Command failed')
     return result.stdout
+
+
+def nginx_master():
+    """A PID file or an orphan cache manager is not a serving master."""
+    try:
+        value=NGINX_PID.read_text().strip()
+        if not value.isdecimal() or int(value)<1:raise ValueError()
+        proc=Path('/proc')/value
+        if (proc/'exe').resolve(strict=True)!=NGINX.resolve(strict=True):raise ValueError()
+        command=(proc/'cmdline').read_bytes().split(b'\0',1)[0]
+        prefix=b'nginx: master process '
+        if not command.startswith(prefix):raise ValueError()
+        args=shlex.split(command[len(prefix):].decode())
+        configured=Path(args[args.index('-c')+1]) if '-c' in args else Path('/usr/local/apps/nginx/etc/nginx.conf')
+        if configured.resolve()!=NGINX_CONFIG.resolve():raise ValueError()
+        return int(value),(proc/'stat').read_text().rsplit(')',1)[1].split()[19]
+    except (OSError,ValueError,IndexError):
+        raise RuntimeError('The native Nginx master is not running; its PID file or service status is not sufficient') from None
+
+
+def reload_nginx():
+    before=nginx_master()
+    run(NGINX,'-t','-c',NGINX_CONFIG)
+    if nginx_master()!=before:raise RuntimeError('The native Nginx master changed before reload')
+    if hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'):
+        descriptor=os.pidfd_open(before[0])
+        try:
+            if nginx_master()!=before:raise RuntimeError('The native Nginx master changed before reload')
+            signal.pidfd_send_signal(descriptor,signal.SIGHUP)
+        finally:os.close(descriptor)
+    else:run(NGINX,'-s','reload','-c',NGINX_CONFIG)
+    if nginx_master()!=before:
+        raise RuntimeError('The native Nginx master changed during reload; verify its listeners before retrying')
 
 
 def proxy_timeouts():

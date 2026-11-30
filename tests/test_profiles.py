@@ -26,8 +26,8 @@ def program(profile='basic',config=None,legacy_cookie_delivery=None,site_setting
     # Test-only raw historical state: production must ignore this removed field.
     if legacy_cookie_delivery is not None:first['cookie_delivery']=legacy_cookie_delivery
     source=policy.render({first['id']:first,second['id']:second},'e'*64,'f'*64,config)
-    for scheme in ('http','https'):
-        source=source.replace('.path = "/run/varnish-for-webuzo-origin-'+scheme+'.sock";','.host = "127.0.0.1"; .port = "${s1_port}";')
+    source=source.replace('.host = "127.0.0.1"; .port = "'+str((config or {}).get('control_port',82))+'";',
+                          '.host = "127.0.0.1"; .port = "${s1_port}";')
     module=os.environ.get('SCP_TEST_COOKIE_MODULE')
     if module:
         source=source.replace('import cookie_handoff;', 'import cookie_handoff from "'+module+'";')

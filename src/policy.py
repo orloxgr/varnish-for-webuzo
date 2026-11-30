@@ -11,6 +11,7 @@ import cookie_bridge
 import cms_routes
 import aggressive
 import public_selection
+import connections
 
 def quoted(value):return json.dumps(value,ensure_ascii=False)
 
@@ -30,7 +31,7 @@ import header;
 import cookie_handoff;
 ''']
     for scheme,name in (('http','plain'),('https','secure')):
-        text.append('backend '+name+' { .path = "/run/varnish-for-webuzo-origin-'+scheme+'.sock"; '+
+        text.append('backend '+name+' { .host = "127.0.0.1"; .port = "'+str(connections.port(config.get('control_port',connections.DEFAULT_PORT)))+'"; '+
             '.connect_timeout = '+timeouts.seconds(allowances['connect'])+'; '+
             '.first_byte_timeout = '+timeouts.seconds(timeouts.first_byte(allowances))+'; '+
             '.between_bytes_timeout = '+timeouts.seconds(allowances['read'])+'; }')

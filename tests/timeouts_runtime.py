@@ -81,11 +81,12 @@ try:
         front_port,varnish_port,admin_port=free_port(),free_port(),free_port()
         site=dict(id='a'*32,domain='example.test',names=['example.test'],enabled=True,error='',token='b'*64,bypass=[],profile='basic')
         content=policy.render({site['id']:site},'e'*64,'f'*64,{'proxy_timeouts':baseline})
-        bridges=routing.origins('f'*64,baseline)
-        for scheme in ('http','https'):
-            old='/run/varnish-for-webuzo-origin-'+scheme+'.sock'
-            new=str(root/(scheme+'.sock'))
-            content=content.replace(old,new);bridges=bridges.replace(old,new)
+        import connections
+        bridge_port=free_port()
+        bridge_config=dict(origin='f'*64,control_port=82,control_marker='a'*32,proxy_timeouts=baseline)
+        bridges=connections.render(bridge_config).replace('listen 127.0.0.1:82;','listen 127.0.0.1:'+str(bridge_port)+';')
+        content=content.replace('.host = "127.0.0.1"; .port = "82";',
+            '.host = "127.0.0.1"; .port = "'+str(bridge_port)+'";')
         bridges=bridges.replace('http://127.0.0.1:8081','http://127.0.0.1:'+str(origin.server_port)).replace('https://127.0.0.1:8082','http://127.0.0.1:'+str(origin.server_port))
         (root/'active.vcl').write_text(content)
         (root/'secret').write_text('disposable-test-admin-secret')

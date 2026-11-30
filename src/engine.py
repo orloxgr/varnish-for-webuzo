@@ -23,6 +23,7 @@ import cookie_defaults
 import cms_discovery
 import aggressive
 import cms_inventory
+import origin_bridge
 
 SETTINGS=state.ROOT/'settings.json'
 JOURNAL=state.ROOT/'transaction.json'
@@ -66,7 +67,7 @@ def own_file(path,value,mode=0o600):
 def plans(previous,next_config):
     changes=[];manifest={};desired={}
     if next_config.get('installed'):
-        changes.append(own_file(routing.CONFIG/'origins.conf',routing.origins(next_config['origin'],timeouts.settings(next_config))+connections.render(next_config)+browser_cache.maps(next_config['sites'],next_config)))
+        changes.append(own_file(routing.CONFIG/'origins.conf',connections.render(next_config)+browser_cache.maps(next_config['sites'],next_config)))
         changes.append(own_file(routing.CONFIG/'client-ip.conf','<IfModule remoteip_module>\nRemoteIPHeader X-Forwarded-For\nRemoteIPInternalProxy 127.0.0.1\n</IfModule>\n',0o644))
         desired[str(native.GLOBAL)]=routing.CONFIG/'origins.conf'
     for site in next_config['sites'].values():
@@ -84,24 +85,31 @@ def plans(previous,next_config):
     next_config['manifest']=manifest
     return changes
 
+def restore_runtime(journal):
+    if not service.running():
+        if not service.UNIT.exists():
+            state.write(service.UNIT,service.unit().encode());service.UNIT.chmod(0o644);native.run('systemctl','daemon-reload')
+        elif native.read(service.UNIT).decode()!=service.unit():raise ValueError('The owned service unit was changed')
+        native.run('systemctl','enable','--now','varnish-for-webuzo');service.wait()
+    if journal.get('old_vcl'):
+        try:service.admin('vcl.use',journal['old_vcl'])
+        except RuntimeError:
+            _,candidate=service.load(journal.get('runtime_before') or journal['active_before']);service.admin('vcl.use',candidate)
+
+
 def restore(journal):
     cookie_invalidations=set(journal.get('cookie_purge_sites',[])) if journal.get('cookie_activation_attempted') else set()
     cookie_invalidations.update(item['site'] for item in journal.get('cookie_operations',[])
         if item['phase'] in ('committing','committed') and item['base_digest']!=item['target_digest'])
     if journal.get('local_started',True):
+        bridge=journal.get('origin_bridge') if journal.get('bridge_ready') else None
+        if bridge:
+            # Both transports must serve before returning to the old VCL.
+            origin_bridge.stage(bridge);native.reload_nginx();origin_bridge.wait(bridge,previous=True)
+            restore_runtime(journal)
         for change in reversed(journal['changes']):routing.replace(change,reverse=True)
         if journal.get('active_before') is not None:service.write_vcl(service.ACTIVE,journal['active_before'])
-        if journal['previous'].get('installed'):
-            if not service.running():
-                if not service.UNIT.exists():
-                    state.write(service.UNIT,service.unit().encode());service.UNIT.chmod(0o644);native.run('systemctl','daemon-reload')
-                elif native.read(service.UNIT).decode()!=service.unit():raise ValueError('The owned service unit was changed')
-                native.run('systemctl','enable','--now','varnish-for-webuzo');service.wait()
-            if journal.get('old_vcl'):
-                try:service.admin('vcl.use',journal['old_vcl'])
-                except RuntimeError:
-                    # A service restart may have discarded the previous runtime name.
-                    _,candidate=service.load(journal.get('runtime_before') or journal['active_before']);service.admin('vcl.use',candidate)
+        if journal['previous'].get('installed') and not bridge:restore_runtime(journal)
         if journal['changes']:reload_servers()
         if not journal['previous'].get('installed'):service.stop()
         journal['local_started']=False;state.save(JOURNAL,journal)
@@ -130,6 +138,7 @@ def apply(previous,next_config,cookie_force_sites=()):
     next_config['cookie_defaults_profile_digests']=cookie_defaults.profile_digests()
     if next_config.get('installed'):next_config['proxy_timeouts']=native.proxy_timeouts()
     changes=[change for change in plans(previous,next_config) if change['before']!=change['after']]
+    bridge=origin_bridge.plan(changes,previous,next_config)
     content=policy.render(next_config['sites'],next_config['gateway'],next_config['origin'],next_config)
     runtime_before=service.current_source()[1] if previous.get('installed') else None
     native_changed=runtime_before is None or content.rstrip('\n')!=runtime_before.rstrip('\n')
@@ -142,7 +151,7 @@ def apply(previous,next_config,cookie_force_sites=()):
         changed=changed or cookie_bridge.configuration(old.get('cookie_integration'),old or site)!=cookie_bridge.configuration(site.get('cookie_integration'),site)
         if changed and site.get('enabled'):cookie_purge_sites.append(sid)
     journal=dict(previous=previous,changes=changes,active_before=native.read(service.ACTIVE).decode() if service.ACTIVE.exists() else None,old_vcl=None,
-                 cookie_operations=cookie_bridge.plan(previous,next_config,cookie_force_sites),cookie_purge_sites=cookie_purge_sites,cookie_activation_attempted=False,local_started=False,runtime_before=runtime_before)
+                 cookie_operations=cookie_bridge.plan(previous,next_config,cookie_force_sites),cookie_purge_sites=cookie_purge_sites,cookie_activation_attempted=False,local_started=False,runtime_before=runtime_before,origin_bridge=bridge,bridge_ready=False)
     state.save(JOURNAL,journal)
     try:
         cookie_bridge.prepare(journal,lambda value:state.save(JOURNAL,value))
@@ -152,6 +161,10 @@ def apply(previous,next_config,cookie_force_sites=()):
             if previous.get('installed'):
                 if native_changed:
                     journal['old_vcl'],candidate=service.load(content);journal['candidate']=candidate;state.save(JOURNAL,journal)
+                if bridge:
+                    journal['local_started']=True;state.save(JOURNAL,journal)
+                    origin_bridge.stage(bridge);native.reload_nginx();origin_bridge.wait(bridge)
+                    journal['bridge_ready']=True;state.save(JOURNAL,journal)
                 cookie_bridge.commit(journal,lambda value:state.save(JOURNAL,value))
                 if native_changed:
                     journal.update(cookie_activation_attempted=True,local_started=True);state.save(JOURNAL,journal)
@@ -194,7 +207,7 @@ def apply(previous,next_config,cookie_force_sites=()):
 
 def reload_servers():
     native.run(native.NGINX,'-t');native.run(native.APACHE,'-t')
-    native.run(native.APACHE,'graceful');native.run(native.NGINX,'-s','reload')
+    native.run(native.APACHE,'graceful');native.reload_nginx()
 
 
 def apply_cookie_only(previous,config,cookie_force_sites=()):

@@ -175,6 +175,15 @@ HTTP `PURGE /path?query` invalidates that exact URL across the site's HTTP/HTTPS
 
 The key is masked initially, with reveal/copy controls, and is excluded from the normal status response. It authorizes cache clearing only for that site and its aliases. The separate WordPress connector continues to read its provisioned Unix-socket credential automatically.
 
+The same privileged loopback listener also carries Varnish origin requests,
+using a separate root-private origin credential. It preserves the original
+HTTP/HTTPS Apache backend and never exposes the origin credential to site
+plugins. Origin forwarding does not use persistent filesystem socket listeners.
+Updates overlap the old and new transports before activating VCL; rollback
+verifies that the previous listeners are ready before restoring the old policy.
+The addon checks the actual Nginx master before reloads and does not modify
+Webuzo's init scripts, service units or logrotate configuration.
+
 ## Webuzo integration
 
 ### Updating the authenticated UltraCache Warm integration

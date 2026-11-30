@@ -17,7 +17,7 @@ class DisabledSites(unittest.TestCase):
         source = http.policy.render(sites, 'e' * 64, 'f' * 64)
         for scheme in ('http', 'https'):
             source = source.replace(
-                '.path = "/run/varnish-for-webuzo-origin-' + scheme + '.sock";',
+                '.host = "127.0.0.1"; .port = "82";',
                 '.host = "127.0.0.1"; .port = "${s1_port}";')
         module = os.environ.get('SCP_TEST_COOKIE_MODULE')
         if module:

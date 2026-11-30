@@ -582,7 +582,7 @@ class NativeCookieRules(unittest.TestCase):
         self.assertEqual(source.count('sub scp_bundled_cookie_rules {'),1)
         self.assertEqual(source.count('if (cookie_handoff.detach({"'),2)
         for scheme in ('http','https'):
-            source=source.replace('.path = "/run/varnish-for-webuzo-origin-'+scheme+'.sock";','.host = "127.0.0.1"; .port = "${s1_port}";')
+            source=source.replace('.host = "127.0.0.1"; .port = "82";','.host = "127.0.0.1"; .port = "${s1_port}";')
         source=source.replace('local.socket != "public"','client.ip != "127.0.0.1"').replace('local.socket == "public"','client.ip == "127.0.0.1"')
         with patch.object(http,'program',return_value=source):
             self.run_policy('basic',

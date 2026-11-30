@@ -50,13 +50,6 @@ def domain(site,gateway,allowances=None):
         exclusions.append('if ($uri ~* '+policy.quoted('^'+policy.literal_bytes(unquote(path)))+') { return 419; }')
     return (TEMPLATES/'domain.conf').read_text().replace('@@STATIC_BYPASS@@','\n'.join(exclusions)).replace('@@ASSET_EXTENSIONS@@',browser_cache.EXTENSIONS).replace('@@BROWSER_CACHE@@',browser_cache.directives(site)).replace('@@HOSTS@@',hosts).replace('@@VARNISH_PROXY@@',proxy('http://unix:/run/varnish-for-webuzo-cache/frontend.sock:',gateway,allowances=timeouts.frontend(allowances))).replace('@@NATIVE_PROXY@@',proxy('$wv_native_origin',allowances=allowances))
 
-def origins(secret,allowances=None):
-    text=[]
-    for scheme,target in (('http','http://127.0.0.1:8081'),('https','https://127.0.0.1:8082')):
-        text.append('server { listen unix:/run/varnish-for-webuzo-origin-'+scheme+'.sock; server_name _;\n'+
-            'if ($http_x_wv_origin != "'+secret+'") { return 403; }\nlocation / {\n'+proxy(target,origin=True,allowances=allowances)+'}\n}\n')
-    return '\n'.join(text)
-
 def pointer(path,target,manifest,enabled):
     path=Path(path)
     if path!=native.GLOBAL:
@@ -83,7 +76,7 @@ def replace(change,reverse=False):
     path=Path(change['path']);expected=change['after'] if reverse else change['before'];value=change['before'] if reverse else change['after']
     raw=native.read(path).decode() if path.exists() or path.is_symlink() else None
     if raw==value:return
-    if raw!=expected:raise ValueError('Configuration changed during apply: '+str(path))
+    if raw!=expected and raw!=change.get('staged',expected):raise ValueError('Configuration changed during apply: '+str(path))
     if path==native.GLOBAL or path.parent in (native.CUSTOM,native.APACHE_CUSTOM):
         native.write_custom(path,None if value is None else value.encode(),change['mode'],change.get('uid',0),change.get('gid',0));return
     state.trusted(path.parent,True)

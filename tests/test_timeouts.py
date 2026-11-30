@@ -54,7 +54,7 @@ proxy_send_timeout 120s;
         text=routing.domain(dict(id='a'*32,names=['example.test'],bypass=[]),'b'*64,values)
         self.assertIn('proxy_read_timeout 2109s;',text)
         self.assertIn('proxy_read_timeout 900s;',text)
-        origin=routing.origins('c'*64,values)
+        origin=__import__('connections').render(dict(origin='c'*64,control_port=82,control_marker='a'*32,proxy_timeouts=values))
         self.assertIn('proxy_connect_timeout 4.5s;',origin)
         self.assertIn('proxy_read_timeout 900s;',origin)
         self.assertIn('proxy_send_timeout 600s;',origin)

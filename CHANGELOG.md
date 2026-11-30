@@ -5,6 +5,23 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.35 — 2026-11-30
+
+- Reuse the existing privileged loopback HTTP listener for authenticated origin
+  forwarding, preserving HTTP/HTTPS Apache routing, TLS/SNI, client IPs, methods,
+  bodies and scoped cache-control operations. Do not create filesystem origin
+  listeners that can block a native Nginx restart after an unclean shutdown.
+- Journal overlapping origin transports before activating a changed VCL.
+  Rollback verifies the previous listeners before restoring the old policy;
+  concurrent configuration edits are rejected. No vendor init, service or
+  logrotate files are changed, and no socket cleanup watcher is installed.
+- Verify the native Nginx master, executable, configuration and process identity
+  before signaling a reload. An empty PID file or an orphan cache manager cannot
+  authorize a successful reload. Use a process descriptor where available.
+- Exercise actual Nginx/Varnish transitions and rollback with uncached GET/POST
+  traffic, connection-port changes, restart/crash recovery, HTTPS origin
+  authentication and existing cache-profile behavior in an isolated lab.
+
 ## 0.13.34 — 2026-11-30
 
 - Allow the first cold Shared-cookie visit to fill a complete public guest

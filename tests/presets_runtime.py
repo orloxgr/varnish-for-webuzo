@@ -79,10 +79,12 @@ try:
             sites[marker*32]=dict(id=marker*32,domain=domain,names=[domain],enabled=True,error='',token=marker*64,bypass=[],profile=profile)
         baseline=native.proxy_timeouts()
         vcl=policy.render(sites,'e'*64,'f'*64,{'proxy_timeouts':baseline})
-        bridges=__import__('routing').origins('f'*64,baseline)
-        for scheme in ('http','https'):
-            old='/run/varnish-for-webuzo-origin-'+scheme+'.sock';new=str(root/(scheme+'.sock'))
-            vcl=vcl.replace(old,new);bridges=bridges.replace(old,new)
+        import connections
+        bridge_port=port()
+        bridge_config=dict(origin='f'*64,control_port=82,control_marker='a'*32,proxy_timeouts=baseline)
+        bridges=connections.render(bridge_config).replace('listen 127.0.0.1:82;','listen 127.0.0.1:'+str(bridge_port)+';')
+        vcl=vcl.replace('.host = "127.0.0.1"; .port = "82";',
+            '.host = "127.0.0.1"; .port = "'+str(bridge_port)+'";')
         bridges=bridges.replace('http://127.0.0.1:8081','http://127.0.0.1:'+str(origin.server_port)).replace('https://127.0.0.1:8082','http://127.0.0.1:'+str(origin.server_port))
         (root/'active.vcl').write_text(vcl);(root/'secret').write_text('isolated-test-secret')
         log=(root/'varnish.log').open('w+');logs.append(log)

@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse,hashlib,http.client,ipaddress,json,os,pwd,secrets,socket,ssl,subprocess,sys,time
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--disposable',action='store_true',required=True)
-parser.add_argument('--address',required=True,help='This disposable serverβ€™s frontend IP')
+parser.add_argument('--address',required=True,help='This disposable serverΞ²β‚¬β„Άs frontend IP')
 parser.add_argument('--self-signed',action='store_true',help='Allow self-signed certificates in this disposable test only')
 parser.add_argument('--sites',nargs=2,required=True,help='Two enabled disposable WordPress domains with HTTPS')
 args=parser.parse_args()
@@ -25,7 +25,8 @@ class UnixHTTP(http.client.HTTPConnection):
  def connect(self):self.sock=socket.socket(socket.AF_UNIX);self.sock.settimeout(15);self.sock.connect(self.socket_path)
 
 def request(site,path,port=80,headers=None,method='GET',local=False,origin=False):
- if local or origin:c=UnixHTTP('/run/varnish-for-webuzo-origin-http.sock' if origin else '/run/varnish-for-webuzo-cache/frontend.sock')
+ if origin:c=http.client.HTTPConnection('127.0.0.1',config['control_port'],timeout=15)
+ elif local:c=UnixHTTP('/run/varnish-for-webuzo-cache/frontend.sock')
  else:c=http.client.HTTPSConnection(args.address,port,context=ssl._create_unverified_context() if args.self_signed else ssl.create_default_context(),timeout=15) if port==443 else http.client.HTTPConnection(args.address,port,timeout=15)
  c.connect()
  if not (local or origin):expected_source[0]=c.sock.getsockname()[0]
