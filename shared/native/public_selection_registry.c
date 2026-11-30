@@ -344,7 +344,10 @@ VCL_VOID vmod_guest_select(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL_STRI
         *p->guest_policy && (!public || (p->public_source && p->public_projection))) {
         g->policy = strdup(p->guest_policy); g->wordpress_policy = strdup(p->wordpress_policy);
         g->scope = strdup(p->scope); g->epoch = strdup(public_registry_epoch);
-        g->projected_fill = !shared && p->public_source && p->public_projection;
+        /* Shared input can use the same declared cold source/guest pipeline.
+         * Admission still requires the authenticated reply's provider-input
+         * equality proof; classification alone never grants a guest result. */
+        g->projected_fill = p->public_source && p->public_projection;
     }
     pthread_mutex_unlock(&lock);
     if (!g->policy) return;
