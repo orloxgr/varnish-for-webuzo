@@ -71,6 +71,60 @@ class Publications(Application):
 
 @unittest.skipUnless(shutil.which('varnishd'),'Native Varnish required')
 class PublicationReselect(unittest.TestCase):
+    def test_shared_guest_miss_reselects_stale_parent_with_default_restart_budget(self):
+        from test_guest_publication import GUEST_POLICY
+        class ProjectedPublications(Publications):
+            def __call__(self,path,headers):
+                role=headers.get('X-UltraCache-Delivery-Public-Source-Role')
+                projection=dict(version=1,bucket='html',locale='en_US',language='en',cookieValues=[])
+                if role=='resolver-v1':
+                    self.observed.append((path,'resolver',headers.get('Cookie'),headers.get('Accept')))
+                    return json.dumps(dict(schemaVersion=1,requestId=headers['X-UltraCache-Delivery-Request'],
+                        originalUrl=headers['X-UltraCache-Delivery-Original-URL'],resolvedPublic=projection)),[
+                        ('Content-Type','application/vnd.ultracache.delivery+json'),
+                        ('Cache-Control','private, no-store'),
+                        ('X-UltraCache-Delivery-Public-Selection-Version','1'),
+                        ('X-UltraCache-Delivery-Public-Source-Version','1'),
+                        ('X-UltraCache-Delivery-Public-Source-Outcome','resolved')]
+                result=super().__call__(path,headers)
+                if headers.get('X-UltraCache-Delivery-Phase')!='public-select' or len(result)==3:return result
+                raw,fields=result;value=json.loads(raw)
+                if headers.get('X-UltraCache-Delivery-Public-Source-Projection-Version')=='1':
+                    value['selectedPublic']['resolvedPublic']=projection
+                if role=='parent-v1':
+                    value['selectedPublic'].pop('cookieUpdates');value['selectedPublic'].pop('renderedFragments')
+                    value['selectedPublic']['publicSource']=dict(version=1,role='parent-v1')
+                    fields=[(k,v) for k,v in fields if k!='X-UltraCache-Delivery-Outcome']+[
+                        ('X-UltraCache-Delivery-Public-Source-Version','1'),
+                        ('X-UltraCache-Delivery-Public-Source-Outcome','captured')]
+                return json.dumps(value),fields
+        app=ProjectedPublications()
+        with proxy('ultracache',app,daemon_parameters=('max_restarts=4',)) as get:
+            self.assertEqual(control(get,enabled=True,names='',extra={
+                'X-UltraCache-Public-Selection-Guest-Version':'1',
+                'X-UltraCache-Public-Selection-Guest-Policy':GUEST_POLICY,
+                'X-UltraCache-Public-Selection-Public-Source-Version':'1',
+                'X-UltraCache-Public-Selection-Public-Source-Projection-Version':'1'})[0],200)
+            # A present empty Cookie uses the ordinary parent namespace, so A
+            # already exists before a Shared-cookie visitor's guest MISS.
+            first=get('/race','',{'Accept':'text/html','X-Test-Visitor':'A'})
+            self.assertEqual((first[0],cache(first[1])),(200,'MISS'))
+            self.assertIn('A[',first[2])
+            app.generations['/race']='B'
+            start=len(app.observed)
+            current=get('/race','shared_metric=B',{'Accept':'text/html','X-Test-Visitor':'B'})
+            if current[0]!=200:
+                log=subprocess.run(['varnishlog','-n',str(get.instance),'-d','-g','request',
+                    '-i','Hit,Link,VCL_Log,RespReason,ReqHeader'],capture_output=True,text=True)
+                self.fail(str(current[0])+'\n'+log.stdout[-12000:])
+            self.assertIn('B[',current[2]);self.assertIn('private:B',current[2])
+            self.assertNotIn('private:A',current[2])
+            self.assertEqual([phase for _,phase,_,_ in app.observed[start:]],['prepare','public-select'])
+            following=get('/race','shared_metric=C',{'Accept':'text/html','X-Test-Visitor':'C'})
+            self.assertEqual((following[0],cache(following[1])),(200,'HIT'))
+            self.assertIn('B[',following[2]);self.assertIn('private:C',following[2])
+            self.assertNotIn('private:B',following[2])
+
     def primed(self,get,app):
         self.assertEqual(control(get,enabled=True,names='')[0],200)
         status,fields,body=get('/race',extra={'Accept':'text/html','X-Test-Visitor':'A'})
@@ -103,6 +157,15 @@ class PublicationReselect(unittest.TestCase):
             self.assertEqual(get('/race',extra={'Accept':'text/html'})[0],200)
             status,fields,_=get('/untouched',extra={'Accept':'text/html'})
             self.assertEqual((status,cache(fields)),(200,'HIT'))
+    def test_wrong_manifest_conflict_never_enters_reselection(self):
+        app=Publications()
+        with proxy('ultracache',app,daemon_parameters=('max_restarts=4',)) as get:
+            self.primed(get,app)
+            app.corrupt=('X-UltraCache-Delivery-Manifest-SHA256','wrong')
+            start=len(app.observed);providers=len(app.providers)
+            self.assertEqual(get('/race',extra={'Accept':'text/html'})[0],503)
+            self.assertEqual([phase for _,phase,_,_ in app.observed[start:]],['prepare'])
+            self.assertEqual(len(app.providers),providers)
     def test_incomplete_or_consumed_conflicts_never_retry(self):
         bad=[(name,mode) for name in ('X-UltraCache-Delivery-Conflict-Version','X-UltraCache-Delivery-Conflict',
               'X-UltraCache-Delivery-Request','X-UltraCache-Delivery-Original-URL','X-UltraCache-Delivery-Manifest-SHA256')

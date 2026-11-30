@@ -5,6 +5,20 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.33 — 2026-11-30
+
+- Fix the first Shared-cookie visit failing with HTTP 503 after a guest-namespace
+  MISS finds an old parent and the application returns a genuine publication
+  binding conflict. After verified reselection, refill the ordinary cache key
+  directly from the current request-owned snapshot instead of looking up the
+  rejected parent again and exhausting the native restart budget.
+- Retain `max_restarts=4`, exact site/host/URL/manifest bindings, one-shot
+  reselection and existing snapshot recovery checks. No extra application
+  rendering or global cache invalidation is added.
+- Reproduce the original failure with native Varnish, then verify first-visit
+  recovery, subsequent HITs, unrelated site preservation, invalid-conflict
+  rejection and concurrent visitor isolation.
+
 ## 0.13.32 — 2026-11-30
 
 - Default UltraCache cookies, including unknown names, to shared public HTML.
