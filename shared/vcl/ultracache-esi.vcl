@@ -47,7 +47,10 @@ if (req.esi_level == 0) {
         req.http.X-SCP-Query ~ "(^|&)esi_identity=wordpress(?:&|$)") {
         set req.http.X-SCP-Adaptive-Nonce = "1";
         set req.http.X-ESI-Request-Level = "1";
-        if (cookie_handoff.delivery_guard()) { return (synth(503, "Prepared fragment missing")); }
+        if (cookie_handoff.delivery_guard()) {
+            if (cookie_handoff.guest_public_esi()) { set req.http.X-SCP-Fragment-HTTP-Failure = "503"; }
+            return (synth(503, "Prepared fragment missing"));
+        }
     }
     if (
         (req.http.X-SCP-Query ~ "(?i)(^|&)esi_scope=private(?:&|$)" &&
@@ -58,7 +61,10 @@ if (req.esi_level == 0) {
         set req.http.X-ESI-Private-Request = "1";
         set req.http.X-ESI-Request-Level = "1";
         set req.http.X-SCP-Reason = "private-esi-fragment";
-        if (cookie_handoff.delivery_guard()) { return (synth(503, "Prepared fragment missing")); }
+        if (cookie_handoff.delivery_guard()) {
+            if (cookie_handoff.guest_public_esi()) { set req.http.X-SCP-Fragment-HTTP-Failure = "503"; }
+            return (synth(503, "Prepared fragment missing"));
+        }
 
         if (req_top.http.X-ESI-Original-Cookie) {
             set req.http.Cookie = req_top.http.X-ESI-Original-Cookie;
@@ -96,12 +102,15 @@ if (req.http.Accept-Encoding) {
 sub scp_ultracache_hit {
 if (cookie_handoff.guest_shared_pending() &&
     !cookie_handoff.guest_shared_hit(obj.http.X-SCP-Guest-Key,obj.http.X-SCP-Guest-Manifest,
-        obj.http.X-SCP-Guest-Complete == "1" && obj.ttl > 0s)) {
+        (obj.http.X-SCP-Guest-Complete == "1" ||
+         (cookie_handoff.guest_public_esi() && obj.http.X-SCP-Guest-Kind == "public-esi-v1")) && obj.ttl > 0s)) {
     if (cookie_handoff.guest_fallback()) { return (restart); }
     return (synth(503, "Guest input proof unavailable"));
 }
 if (cookie_handoff.guest_key() &&
-    (obj.http.X-SCP-Guest-Key != cookie_handoff.guest_key() || obj.http.X-SCP-Guest-Complete != "1")) {
+    (obj.http.X-SCP-Guest-Key != cookie_handoff.guest_key() ||
+     (obj.http.X-SCP-Guest-Complete != "1" &&
+      !(cookie_handoff.guest_public_esi() && obj.http.X-SCP-Guest-Kind == "public-esi-v1")))) {
     return (synth(503, "Complete guest object unavailable"));
 }
 # UltraCache composition candidates may reuse only origin-approved parents.
@@ -384,6 +393,12 @@ sub scp_ultracache_deliver {
         if (cookie_handoff.delivery_warm_guest_result()) {
             set resp.http.X-UltraCache-Warm-Guest = "populated";
         }
+    }
+    if (cookie_handoff.guest_composition_result()) {
+        # The stored skeleton keeps its native lifetime. Downstream caches must
+        # not freeze this delivery's composed children for that parent lifetime.
+        call scp_private_delivery;
+        set resp.http.X-UltraCache-Guest-Composition = "1";
     }
     if (resp.http.X-UltraCache-Cookie-Delivery == "1") { call scp_private_delivery; }
     unset resp.http.X-UltraCache-Delivery-Prepare;

@@ -67,6 +67,8 @@ struct delivery_public_selection {
     struct delivery_reuse_recipe *guest_inputs; /* optional negotiated complete guest closure */
     char *guest_source_manifest;
     char guest_source_generation[65];
+    unsigned guest_composition; /* verified public ESI boundaries, never COMPLETE */
+    struct delivery_fragment *public_includes; /* literal retained URL/occurrence coverage */
 };
 enum delivery_projected_role {
     DELIVERY_PROJECTED_PERSONAL, DELIVERY_PROJECTED_PARENT, DELIVERY_PROJECTED_RESOLVER
@@ -111,6 +113,15 @@ int delivery_inline_selection_parse(const char *body, size_t length,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
     struct delivery_private_document **document, const char **reason);
+int delivery_guest_composition_parse_diagnostic(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **selection, const char **reason);
+int delivery_inline_selection_parse_extended(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **source, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi);
 void delivery_selection_free(struct delivery_public_selection *selection);
 /* Ordered action TAB kind TAB literal-name LF, from the effective resolver. */
 int delivery_selection_candidate(const struct delivery_public_selection *selection,

@@ -5,6 +5,21 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.37 — 2026-12-01
+
+- Negotiate typed public ESI guest compositions with compatible UltraCache
+  applications. Keep verified public includes as independent native cache
+  objects so a child can expire and refresh without re-rendering its HTML parent.
+- Preserve source, policy, scope, occurrence coverage and guest-input bindings.
+  Embedded private content continues to bound the parent's lifetime; unexpected
+  private child work uses the existing observable failure path.
+- Keep final composed responses private/no-store, including Shared visitors and
+  aggressive mode, while retaining the native parent's selected lifetime and
+  independent public child TTLs. Original issuer cookies are never replayed on HIT.
+- Preserve strict fully expanded guest publications, older application
+  negotiation and Basic behavior. Reuse existing fragment endpoints and append
+  the negotiated capability without reordering compact backend feature bits.
+
 ## 0.13.36 — 2026-12-01
 
 - Let compatible UltraCache applications complete a first anonymous request in

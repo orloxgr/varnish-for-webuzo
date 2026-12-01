@@ -151,7 +151,11 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
                  * Its digest keeps the final binding at constant header cost. */
                 http_ForceHeader(ctx->http_beresp,h_guest_object_key,d->guest_key);
                 http_ForceHeader(ctx->http_beresp,h_guest_object_manifest,digest);
-                http_ForceHeader(ctx->http_beresp,h_guest_object_complete,"1");
+                if (d->guest_composition) {
+                    http_Unset(ctx->http_beresp,h_guest_object_complete);
+                    http_ForceHeader(ctx->http_beresp,h_guest_object_kind,"public-esi-v1");
+                    http_ForceHeader(ctx->http_beresp,snapshot_surrogate_control,"ESI/1.0");
+                } else http_ForceHeader(ctx->http_beresp,h_guest_object_complete,"1");
             }
         }
         remaining = d->public_deadline-ctx->now;
@@ -181,6 +185,15 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
                 http_PrintfHeader(ctx->http_beresp,"Cache-Control: public, max-age=%.0f",floor(remaining));
         } else {
             http_PrintfHeader(ctx->http_beresp,"Cache-Control: public, max-age=%.0f",floor(remaining));
+        }
+        if (d->guest_composition) {
+            /* PHP's no-store describes the assembled delivery. The bound pure
+             * skeleton owns separate native freshness; final VCL restores
+             * browser/downstream no-store after aggressive header restoration. */
+            http_Unset(ctx->http_beresp,H_Cache_Control);
+            http_PrintfHeader(ctx->http_beresp,"Cache-Control: public, max-age=%.0f",floor(remaining));
+            http_Unset(ctx->http_beresp,snapshot_pragma);
+            http_ForceHeader(ctx->http_beresp,snapshot_surrogate_control,"ESI/1.0");
         }
         if (!d->selection_entry) http_ForceHeader(ctx->http_beresp,snapshot_surrogate_control,"ESI/1.0");
         http_ForceHeader(ctx->http_beresp,h_recovery,"request-snapshot-v1");

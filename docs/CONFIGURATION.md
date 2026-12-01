@@ -197,6 +197,14 @@ source-selection path remains available. A page still being processed is
 composed for its current visitor with `private, no-store`, without admitting an
 unfinished guest publication. This negotiation adds no panel setting or service.
 
+A matching application can also negotiate public ESI guest composition. Verified
+public includes remain separate native cache objects: their expiry refreshes the
+child without re-rendering the cached HTML parent. Set fragment lifetimes in
+UltraCache; their default follows the HTML lifetime, with optional per-part
+overrides. Already embedded private content still bounds the guest lifetime.
+The composed browser/CDN response is private/no-store so downstream caches do
+not freeze dynamic children for the parent's longer lifetime.
+
 ### Updating the authenticated UltraCache Warm integration
 
 Upload the new ZIP through **Webuzo Admin > Plugins** and activate/update the

@@ -14,7 +14,7 @@
 /* Separate top-request eligibility storage does not create a continuation. */
 static const char guest_top_token;
 struct guest_request {
-    unsigned captured, eligible, disabled;
+    unsigned captured, eligible, disabled, public_esi;
     unsigned shared_candidate, shared_proved, fallback_restart, projected_fill, filling;
     char *original_cookie, *site, *host, *url;
     char *classified_cookie, *classified_variant, *projected_variant;
@@ -170,6 +170,7 @@ struct continuation {
     char source_generation[65];
     double source_deadline;
     unsigned guest_requested, guest_reply, guest_complete, guest_has_variant, guest_declined;
+    unsigned guest_public_esi, guest_composition;
     char *guest_policy, *guest_epoch, *guest_key, *guest_canonical;
     unsigned cookie_delivery;
     unsigned debug_fallback;
@@ -281,6 +282,7 @@ static const hdr_t h_inline_version = HDR("X-UltraCache-Delivery-Inline-Selectio
 static const hdr_t h_guest_object_key = HDR("X-SCP-Guest-Key");
 static const hdr_t h_guest_object_manifest = HDR("X-SCP-Guest-Manifest");
 static const hdr_t h_guest_object_complete = HDR("X-SCP-Guest-Complete");
+static const hdr_t h_guest_object_kind = HDR("X-SCP-Guest-Kind");
 static const hdr_t h_surrogate_control = HDR("Surrogate-Control");
 static const hdr_t conditional_headers[] = {
     HDR("Range"), HDR("If-None-Match"), HDR("If-Modified-Since"), HDR("If-Match"),
@@ -660,7 +662,9 @@ static int guest_object_matches(VRT_CTX, const char *key, const char *manifest) 
     const char *value;
     char digest[65];
     return key && delivery_header_equals(ctx->http_resp,h_guest_object_key,key) &&
-        delivery_header_equals(ctx->http_resp,h_guest_object_complete,"1") &&
+        (delivery_header_equals(ctx->http_resp,h_guest_object_complete,"1") ||
+         (guest_context(ctx) && guest_context(ctx)->public_esi &&
+          delivery_header_equals(ctx->http_resp,h_guest_object_kind,"public-esi-v1"))) &&
         http_CountHdr(ctx->http_resp,h_guest_object_manifest) == 1 &&
         http_GetHdr(ctx->http_resp,h_guest_object_manifest,&value) && strlen(value) == 64 &&
         strspn(value,"0123456789abcdef") == 64 &&
@@ -675,6 +679,15 @@ VCL_BOOL vmod_guest_result(VRT_CTX) {
     return g && !g->disabled && g->key && guest_object_matches(ctx,g->key,NULL) &&
         (!g->shared_candidate || (g->shared_proved &&
             http_GetHdr(ctx->http_resp,h_guest_object_manifest,&manifest) && !strcmp(manifest,g->shared_manifest)));
+}
+
+VCL_BOOL vmod_guest_public_esi(VRT_CTX) {
+    const struct guest_request *g = guest_context(ctx);
+    return g && g->public_esi && !g->disabled;
+}
+VCL_BOOL vmod_guest_composition_result(VRT_CTX) {
+    return vmod_guest_result(ctx) && vmod_guest_public_esi(ctx) &&
+        delivery_header_equals(ctx->http_resp,h_guest_object_kind,"public-esi-v1");
 }
 
 static int delivery_conflict(VRT_CTX, const struct continuation *d) {
@@ -810,8 +823,12 @@ VCL_INT vmod_delivery_recv(VRT_CTX, struct vmod_priv *priv) {
 
 VCL_BOOL vmod_delivery_guard(VRT_CTX, struct vmod_priv *priv) {
     struct continuation *d = priv->priv;
-    return d && ((ctx->req->esi_level == 0 && d->phase == D_READY) ||
-        (ctx->req->esi_level > 0 && d->phase == D_DELIVERED));
+    /* A retained public closure cannot authorize a newly introduced private
+     * child on a later guest HIT. PHP declines such closures before admission;
+     * an unexpected runtime change remains an observable signed-child failure. */
+    return (d && ((ctx->req->esi_level == 0 && d->phase == D_READY) ||
+        (ctx->req->esi_level > 0 && d->phase == D_DELIVERED))) ||
+        (ctx->req->esi_level > 0 && vmod_guest_public_esi(ctx) && guest_context(ctx)->key);
 }
 
 /* Initial ingress authorization precedes continuation creation in managed
@@ -935,8 +952,8 @@ static void delivery_prepare_backend_scratch(VRT_CTX, const struct continuation 
     http_Unset(ctx->http_bereq,HDR("X-UltraCache-VCL-Warm-Delivery-Version"));
 }
 
-/* Bit positions are the v1 wire contract; append only in a new negotiated
- * version. This carries feature flags, never credentials or request bindings. */
+/* Bit positions are the v1 wire contract; append only after explicit feature
+ * negotiation; never reorder existing positions. This carries feature flags, never credentials or request bindings. */
 static const hdr_t h_backend_features = HDR("X-UltraCache-Backend-Features");
 static const hdr_t backend_features[] = {
     HDR("X-UltraCache-VCL-Public-Selection-Version"),
@@ -957,6 +974,7 @@ static const hdr_t backend_features[] = {
     HDR("X-UltraCache-VCL-Publication-Reselect-Version"),
     HDR("X-UltraCache-Delivery-Public-Selection-Version"),
     HDR("X-UltraCache-Delivery-Guest-Publication-Version"),
+    HDR("X-UltraCache-VCL-Guest-Public-ESI-Version"),
 };
 #define BACKEND_FEATURE_COUNT (sizeof(backend_features)/sizeof(backend_features[0]))
 static int delivery_compact_backend_locked(const struct continuation *d);
@@ -1064,6 +1082,7 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 if (d->guest_requested && ((d->source_stage != SOURCE_CAPTURE && d->source_stage != SOURCE_RESOLVER) ||
                         (d->inline_requested && d->source_stage == SOURCE_RESOLVER))) {
                     delivery_backend_version(ctx,h_guest_version,compact,&features);
+                    if (d->guest_public_esi) delivery_backend_version(ctx,HDR("X-UltraCache-VCL-Guest-Public-ESI-Version"),compact,&features);
                     http_ForceHeader(ctx->http_bereq,h_guest_policy,d->guest_policy);
                     http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Guest-Publication-Canonical-URL"),d->guest_canonical);
                 } else {

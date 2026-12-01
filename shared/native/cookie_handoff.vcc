@@ -157,6 +157,21 @@ $Restrict vcl_synth
 
 Negotiated original-input inline completion on the same selection owner.
 
+$Function BOOL selection_guest_public_esi(STRING site, STRING host, STRING scope)
+$Restrict vcl_synth
+
+Negotiated public ESI guest-composition support on the scoped registry.
+
+$Function BOOL guest_public_esi()
+$Restrict vcl_recv vcl_hit vcl_deliver vcl_synth
+
+Current guest namespace was explicitly registered for public ESI composition.
+
+$Function BOOL guest_composition_result()
+$Restrict vcl_deliver vcl_synth
+
+Bound guest object has verified public ESI boundaries, not a COMPLETE body.
+
 $Function STRING delivery_public_source_outcome(PRIV_TOP)
 $Restrict vcl_deliver vcl_synth
 

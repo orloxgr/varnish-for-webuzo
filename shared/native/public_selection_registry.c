@@ -37,6 +37,7 @@ struct public_declaration {
     unsigned public_source;
     unsigned public_projection;
     unsigned inline_selection;
+    unsigned guest_public_esi;
     unsigned backend_features;
     unsigned parent_enabled; /* metadata/fragment authority may remain active */
     struct guest_input_publication *guest_inputs[BUCKETS]; /* publication metadata, no visitor state */
@@ -206,6 +207,8 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
             HDR("X-UltraCache-Public-Selection-Public-Source-Projection-Version"),"1");
         next->inline_selection = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Inline-Version"),"1");
+        next->guest_public_esi = delivery_header_equals(ctx->http_req,
+            HDR("X-UltraCache-Public-Selection-Guest-Public-ESI-Version"),"1");
         if (!next->site || !next->host || !next->scope || !next->wordpress_policy || !next->names || !next->guest_policy) { public_declaration_free(next); return 0; }
     }
     pthread_mutex_lock(&lock);
@@ -218,7 +221,7 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         if (next && !strcmp(old->wordpress_policy,next->wordpress_policy) &&
             !strcmp(old->names,next->names) && !strcmp(old->guest_policy,next->guest_policy) &&
             old->public_source == next->public_source && old->public_projection == next->public_projection &&
-            old->inline_selection == next->inline_selection) {
+            old->inline_selection == next->inline_selection && old->guest_public_esi == next->guest_public_esi) {
             memcpy(next->guest_inputs,old->guest_inputs,sizeof(old->guest_inputs));
             memset(old->guest_inputs,0,sizeof(old->guest_inputs));
         }
@@ -293,6 +296,13 @@ VCL_BOOL vmod_selection_inline(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_ST
     available = p && p->inline_selection;
     pthread_mutex_unlock(&lock); return available;
 }
+VCL_BOOL vmod_selection_guest_public_esi(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    struct public_declaration *p; int available;
+    (void)ctx;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->guest_public_esi;
+    pthread_mutex_unlock(&lock); return available;
+}
 /* An existing authenticated refill can prime the ordinary parent as well as
  * the complete guest object. The proof only selects this request's namespace;
  * it grants no route/cookie/privacy bypass and never reaches the application. */
@@ -360,6 +370,7 @@ VCL_VOID vmod_guest_select(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL_STRI
          * Admission still requires the authenticated reply's provider-input
          * equality proof; classification alone never grants a guest result. */
         g->projected_fill = p->public_source && p->public_projection;
+        g->public_esi = p->guest_public_esi;
     }
     pthread_mutex_unlock(&lock);
     if (!g->policy) return;
@@ -368,7 +379,8 @@ VCL_VOID vmod_guest_select(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL_STRI
     if (!g->wordpress_policy || !g->scope || !g->epoch || !g->site || !g->host || !g->url) {
         VRT_fail(ctx,"Guest policy snapshot unavailable"); return;
     }
-    identity = WS_Printf(ctx->ws,"guest-v1|%s|%s|%s|%s|%s|%s|%s",site,host,policy,g->wordpress_policy,g->policy,g->epoch,g->scope);
+    identity = WS_Printf(ctx->ws,"%s|%s|%s|%s|%s|%s|%s|%s",
+        g->public_esi ? "guest-public-esi-v1" : "guest-v1",site,host,policy,g->wordpress_policy,g->policy,g->epoch,g->scope);
     if (!identity || !delivery_selection_digest((const unsigned char *)identity,strlen(identity),digest) ||
         !(g->key = strdup(digest))) VRT_fail(ctx,"Guest namespace unavailable");
     else {
@@ -579,6 +591,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     if (guest || paired) {
         g->filling = 1;
         d->guest_requested = 1; d->guest_has_variant = has_variant;
+        d->guest_public_esi = g->public_esi;
         d->guest_policy = strdup(g->policy); d->guest_epoch = strdup(g->epoch); d->guest_key = strdup(g->key);
         delivery_copy_header(ctx->http_req,HDR("X-SCP-Key-URL"),&d->guest_canonical);
     }
@@ -651,7 +664,9 @@ static int public_selection_parse(VRT_CTX, struct continuation *d) {
     if (d->guest_reply) {
         if (!d->guest_requested) { d->diagnostic_reason = "guest-not-requested"; return 0; }
         if (!delivery_guest_selection_parse_diagnostic(d->body,d->length,d->request_id,d->url,
-            d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,&d->selection,&d->diagnostic_reason)) return 0;
+            d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,&d->selection,&d->diagnostic_reason) &&
+            (!d->guest_public_esi || !delivery_guest_composition_parse_diagnostic(d->body,d->length,d->request_id,d->url,
+                d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,&d->selection,&d->diagnostic_reason))) return 0;
         if (d->source_projected) {
             const struct guest_request *g = guest_context(ctx);
             if (g && g->original_cookie && !guest_fill_inputs_equal(d->selection->guest_inputs,g->original_cookie))
@@ -688,7 +703,7 @@ static int public_selection_accept(VRT_CTX, struct continuation *d) {
          strcmp(s->guest ? s->guest_source_generation : s->parent->generation,d->source_generation))) {
         d->diagnostic_reason = "selection-source-binding"; return 0;
     }
-    d->guest_complete = s->guest;
+    d->guest_complete = s->guest; d->guest_composition = s->guest_composition;
     if (!delivery_selection_candidate(s,d->resolver_cookie ? d->resolver_cookie : d->cookie,d->selection_rules,&d->candidate)) {
         d->diagnostic_reason = "selection-cookie-candidate"; return 0;
     }
@@ -733,9 +748,9 @@ static int inline_selection_parse(VRT_CTX, struct continuation *d) {
     struct delivery_public_projection *projection = NULL;
     const struct delivery_public_projection *resolved;
     char *header = NULL, *cookie = NULL;
-    int ok = delivery_inline_selection_parse(d->body,d->length,d->request_id,d->url,
+    int ok = delivery_inline_selection_parse_extended(d->body,d->length,d->request_id,d->url,
         d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
-        &source,&d->selection,&d->document,&d->diagnostic_reason);
+        &source,&d->selection,&d->document,&d->diagnostic_reason,d->guest_public_esi);
     if (!ok) goto done;
     if (d->document) {
         guest_disable(ctx); d->guest_requested = 0;

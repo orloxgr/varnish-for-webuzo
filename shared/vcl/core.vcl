@@ -52,11 +52,14 @@ sub scp_init {
     unset req.http.X-UltraCache-Delivery-Guest-Publication-Version;
     unset req.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset req.http.X-UltraCache-VCL-Guest-Publication-Version;
+    unset req.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
     unset req.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset req.http.X-UltraCache-Guest-Publication;
+    unset req.http.X-UltraCache-Guest-Composition;
     unset req.http.X-SCP-Guest-Key;
     unset req.http.X-SCP-Guest-Manifest;
     unset req.http.X-SCP-Guest-Complete;
+    unset req.http.X-SCP-Guest-Kind;
     unset req.http.X-UltraCache-Delivery-Parent-Source;
     unset req.http.X-SCP-Delivery-Public-Snapshot;
     unset req.http.X-SCP-Personal-Delivery;
@@ -263,12 +266,15 @@ sub scp_backend_fetch {
     unset bereq.http.X-UltraCache-Delivery-Guest-Publication-Version;
     unset bereq.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset bereq.http.X-UltraCache-VCL-Guest-Publication-Version;
+    unset bereq.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
     unset bereq.http.X-UltraCache-VCL-Guest-Inputs-Version;
     unset bereq.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset bereq.http.X-UltraCache-Guest-Publication;
+    unset bereq.http.X-UltraCache-Guest-Composition;
     unset bereq.http.X-SCP-Guest-Key;
     unset bereq.http.X-SCP-Guest-Manifest;
     unset bereq.http.X-SCP-Guest-Complete;
+    unset bereq.http.X-SCP-Guest-Kind;
     unset bereq.http.X-UltraCache-Delivery-Parent-Source;
     unset bereq.http.X-SCP-Delivery-Public-Snapshot;
     unset bereq.http.X-SCP-Personal-Delivery;
@@ -373,10 +379,12 @@ sub scp_backend_response {
     unset beresp.http.X-UltraCache-Guest-Issuer-Canonical-URL;
     unset beresp.http.X-UltraCache-Guest-Issuer-Authorization;
     unset beresp.http.X-UltraCache-Guest-Publication;
+    unset beresp.http.X-UltraCache-Guest-Composition;
     if (!cookie_handoff.delivery_local_source()) {
         unset beresp.http.X-SCP-Guest-Key;
         unset beresp.http.X-SCP-Guest-Manifest;
         unset beresp.http.X-SCP-Guest-Complete;
+        unset beresp.http.X-SCP-Guest-Kind;
     }
     if (bereq.http.X-SCP-Profile == "ultracache") { call scp_private_backend_response; }
     unset beresp.http.X-SCP-Reuse-Metadata;
@@ -439,6 +447,7 @@ sub scp_backend_response {
     unset beresp.http.X-UltraCache-Delivery-Guest-Publication-Version;
     unset beresp.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset beresp.http.X-UltraCache-VCL-Guest-Publication-Version;
+    unset beresp.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
     unset beresp.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset beresp.http.X-UltraCache-VCL-Publication-Reselect-Version;
     unset beresp.http.X-UltraCache-Delivery-Conflict-Version;
@@ -473,6 +482,7 @@ sub scp_deliver {
     unset resp.http.X-UltraCache-Delivery-Guest-Publication-Version;
     unset resp.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset resp.http.X-UltraCache-VCL-Guest-Publication-Version;
+    unset resp.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
     unset resp.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset resp.http.X-UltraCache-VCL-Publication-Reselect-Version;
     unset resp.http.X-UltraCache-Delivery-Conflict-Version;
@@ -517,18 +527,25 @@ sub scp_deliver {
         set resp.http.X-UltraCache-Delivery-Outcome = cookie_handoff.delivery_outcome();
     }
     unset resp.http.X-UltraCache-Guest-Publication;
+    unset resp.http.X-UltraCache-Guest-Composition;
     if (req.http.X-SCP-Profile == "ultracache" && cookie_handoff.guest_result()) {
         set resp.http.X-UltraCache-Guest-Publication = "1";
+        if (cookie_handoff.guest_composition_result()) {
+            call scp_private_delivery;
+            set resp.http.X-UltraCache-Guest-Composition = "1";
+        }
     }
     unset resp.http.X-SCP-Guest-Key;
     unset resp.http.X-SCP-Guest-Manifest;
     unset resp.http.X-SCP-Guest-Complete;
+    unset resp.http.X-SCP-Guest-Kind;
     unset resp.http.X-UltraCache-Delivery-Parent-Source;
     unset resp.http.X-SCP-Delivery-Public-Snapshot;
     cookie_handoff.deliver();
     if (req.http.X-SCP-Aggressive == "1") { set resp.http.X-Cache-Mode = "aggressive"; }
     else { set resp.http.X-Cache-Mode = "standard"; }
     call scp_aggressive_deliver;
+    if (resp.http.X-UltraCache-Guest-Composition == "1") { call scp_private_delivery; }
     if (req.http.X-SCP-Pass == "1" || obj.uncacheable) {
         set resp.http.X-SCP-Result = "PASS";
         if (req.http.X-SCP-Reason) { set resp.http.X-SCP-Result-Reason = req.http.X-SCP-Reason; }

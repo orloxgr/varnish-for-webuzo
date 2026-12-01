@@ -40,7 +40,7 @@ void delivery_selection_free(struct delivery_public_selection *s) {
         while (u) { struct delivery_cookie_update *n = u->next; free(u->name); free(u->value); free(u); u = n; }
         while (h) { struct delivery_header *n = h->next; free(h->line); free(h); h = n; }
         free(s->manifest); free(s->target); delivery_public_parent_free(s->parent);
-        delivery_free_fragments(s->fragments); delivery_public_projection_free(s->resolved);
+        delivery_free_fragments(s->fragments); delivery_free_fragments(s->public_includes); delivery_public_projection_free(s->resolved);
         delivery_reuse_recipe_free(s->guest_inputs); free(s->guest_source_manifest); free(s);
     }
 }
@@ -545,8 +545,10 @@ static int guest_headers(struct delivery_public_selection *s, const char **reaso
     }
     return types == 1 ? 1 : selection_reject(reason,"guest-content-type");
 }
-static int guest_public(struct reader *r, const char *policy, const char *wordpress_policy,
-    const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **output, const char **reason) {
+#include "delivery_guest_composition.c"
+
+static int guest_public_mode(struct reader *r, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **output, const char **reason, unsigned composition) {
     struct delivery_public_selection *s = calloc(1,sizeof(*s));
     struct text text;
     unsigned seen = 0;
@@ -573,6 +575,7 @@ static int guest_public(struct reader *r, const char *policy, const char *wordpr
         else if (equal(key,"cookieDelivery")) bit = 2048;
         else if (equal(key,"guestInputs")) bit = 4096;
         else if (equal(key,"resolvedPublic")) bit = 8192;
+        else if (composition && equal(key,"publicIncludes")) bit = 16384;
         else goto invalid;
         if ((seen&bit) && bit != 4096) goto invalid;
         if ((seen&bit) && bit == 4096) inputs_duplicate = 1;
@@ -597,6 +600,7 @@ static int guest_public(struct reader *r, const char *policy, const char *wordpr
         else if (bit == 64) { if (!guest_token(r,&source_manifest)) goto invalid; }
         else if (bit == 256) { if (!number(r,&count)) goto invalid; }
         else if (bit == 512) { if (!public_parent(r,&s->parent)) { selection_reject(reason,"guest-parent-grammar"); goto invalid; } }
+        else if (bit == 16384) { if (!composition_includes(r,scope,&s->public_includes)) goto invalid; }
         else if (bit == 8192) {
             if (!selection_public_projection(r,&s->resolved)) goto invalid;
         }
@@ -617,20 +621,25 @@ static int guest_public(struct reader *r, const char *policy, const char *wordpr
         if (take(r,'}')) break;
         if (!take(r,',')) goto invalid;
     }
-    if ((seen & ~(4096U|8192U)) != 4095) { selection_reject(reason,"guest-required-fields"); goto invalid; }
+    if ((seen & ~(4096U|8192U|16384U)) != 4095 || (!!(seen&16384) != !!composition)) { selection_reject(reason,"guest-required-fields"); goto invalid; }
     if (!guest_headers(s,reason)) goto invalid;
     if (!delivery_selection_digest(s->parent->body,s->parent->length,digest) || strcmp(digest,s->parent->generation)) {
         selection_reject(reason,"guest-body-digest"); goto invalid;
     }
-    for (i = 0; i+5 <= s->parent->length; ++i)
+    if (composition && !composition_coverage(s,count)) { selection_reject(reason,"guest-public-include-coverage"); goto invalid; }
+    for (i = 0; !composition && i+5 <= s->parent->length; ++i)
         if (selection_case((const char *)s->parent->body+i,5,"<esi:")) { selection_reject(reason,"guest-unexpanded-esi"); goto invalid; }
     if (inputs_length && !inputs_duplicate)
         s->guest_inputs = guest_inputs_read(r->buffer+inputs_start,inputs_length,count);
     s->target = copy((struct text){s->manifest,strlen(s->manifest)}); if (!s->target) goto invalid;
     s->guest_source_manifest = source_manifest;
-    s->guest = 1; *output = s; return 1;
+    s->guest = 1; s->guest_composition = composition; *output = s; return 1;
 invalid:
     free(source_manifest); delivery_selection_free(s); return selection_reject(reason,"guest-grammar");
+}
+static int guest_public(struct reader *r, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **output, const char **reason) {
+    return guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,output,reason,0);
 }
 int delivery_guest_selection_parse(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
@@ -681,13 +690,56 @@ done:
     return ok;
 }
 
+int delivery_guest_composition_parse_diagnostic(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **selection, const char **reason) {
+    struct reader r;
+    unsigned seen = 0;
+    int ok = 0;
+    if (reason) *reason = NULL;
+    if (!selection) return selection_reject(reason,"guest-input");
+    *selection = NULL;
+    if (!body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
+        !wordpress_policy || !guest_policy || !epoch || !delivery_selection_scope_valid(scope)) return selection_reject(reason,"guest-input");
+    r.buffer = malloc(length+1); r.length = length; r.offset = 0;
+    if (!r.buffer) return selection_reject(reason,"guest-allocation");
+    memcpy(r.buffer,body,length); r.buffer[length] = 0;
+    if (!take(&r,'{')) goto done;
+    for (;;) {
+        struct text key, text;
+        uint64_t schema;
+        unsigned bit;
+        if (!string(&r,&key) || !take(&r,':')) goto done;
+        if (equal(key,"schemaVersion")) bit = 1;
+        else if (equal(key,"requestId")) bit = 2;
+        else if (equal(key,"originalUrl")) bit = 4;
+        else if (equal(key,"guestComposition")) bit = 8;
+        else goto done;
+        if (seen&bit) goto done;
+        seen |= bit;
+        if (bit == 1) { if (!number(&r,&schema) || schema != 1) goto done; }
+        else if (bit == 2 || bit == 4) {
+            if (!string(&r,&text) || !equal(text,bit == 2 ? request_id : original_url)) {
+                selection_reject(reason,bit == 2 ? "guest-request-binding" : "guest-url-binding"); goto done;
+            }
+        } else if (!guest_public_mode(&r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1)) goto done;
+        if (take(&r,'}')) break;
+        if (!take(&r,',')) goto done;
+    }
+    whitespace(&r); ok = seen == 15 && r.offset == length;
+done:
+    free(r.buffer);
+    if (!ok) { selection_reject(reason,"guest-outer-grammar"); delivery_selection_free(*selection); *selection = NULL; }
+    return ok;
+}
+
 /* A negotiated original resolver can finish without repeating its application
  * lifecycle. Reuse the strict typed payload parsers, never infer a source from
  * the rendered guest or accept a preparing parent as a durable publication. */
 static int inline_selection_payload(struct reader *r, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
-    struct delivery_private_document **document, const char **reason) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -696,6 +748,7 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
         if (!string(r,&key) || !take(r,':')) return 0;
         if (equal(key,"sourcePublic")) bit = 1;
         else if (equal(key,"guestPublic")) bit = 2;
+        else if (public_esi && equal(key,"guestComposition")) bit = 16;
         else if (equal(key,"selectedPublic")) bit = 4;
         else if (equal(key,"privateDocument")) bit = 8;
         else return 0;
@@ -703,6 +756,8 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
         seen |= bit;
         if (bit == 1) {
             if (!selected_public(r,policy,wordpress_policy,source,1,1,reason)) return 0;
+        } else if (bit == 16) {
+            if (*selection || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1)) return 0;
         } else if (bit == 2) {
             if (*selection || !guest_public(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason)) return 0;
         } else if (bit == 4) {
@@ -712,7 +767,7 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
         if (take(r,'}')) break;
         if (!take(r,',')) return 0;
     }
-    if (seen == 3) {
+    if (seen == 3 || seen == 17) {
         if (!delivery_public_projection_equal((*source)->resolved,(*selection)->resolved) ||
             strcmp((*source)->manifest,(*selection)->guest_source_manifest) ||
             strcmp((*source)->parent->generation,(*selection)->guest_source_generation))
@@ -721,11 +776,11 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
     }
     return seen == 4 || seen == 8;
 }
-int delivery_inline_selection_parse(const char *body, size_t length,
+int delivery_inline_selection_parse_extended(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
-    struct delivery_private_document **document, const char **reason) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
     struct reader r;
     unsigned seen = 0;
     int ok = 0;
@@ -757,7 +812,7 @@ int delivery_inline_selection_parse(const char *body, size_t length,
                 selection_reject(reason,bit == 2 ? "inline-request-binding" : "inline-url-binding"); goto done;
             }
         } else if (!inline_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
-            source,selection,document,reason)) goto done;
+            source,selection,document,reason,public_esi)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }
@@ -771,6 +826,15 @@ done:
         delivery_private_document_free(*document); *document = NULL;
     }
     return ok;
+}
+
+int delivery_inline_selection_parse(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **source, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, const char **reason) {
+    return delivery_inline_selection_parse_extended(body,length,request_id,original_url,policy,wordpress_policy,
+        guest_policy,epoch,scope,source,selection,document,reason,0);
 }
 
 int delivery_cookie_action(const char *rules, const char *name, size_t length) {

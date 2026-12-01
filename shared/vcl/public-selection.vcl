@@ -41,6 +41,14 @@ sub scp_selection_negotiate {
          req.http.X-UltraCache-Public-Selection-Guest-Version != "1")) {
         return (synth(400,"Invalid inline selection declaration"));
     }
+    std.collect(req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version);
+    if (req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version &&
+        (req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Guest-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version != "1")) {
+        return (synth(400,"Invalid guest public ESI declaration"));
+    }
     call scp_fragment_validate;
     if (req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version &&
         (req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version != "1" ||
@@ -113,6 +121,9 @@ sub scp_selection_capabilities {
         }
         if (cookie_handoff.selection_inline(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Public-Selection-Inline-Version = "1";
+        }
+        if (cookie_handoff.selection_guest_public_esi(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+            set resp.http.X-UltraCache-VCL-Guest-Public-ESI-Version = "1";
         }
         set resp.http.X-UltraCache-VCL-Public-Selection-Canonical-Host = req.http.host;
         set resp.http.X-UltraCache-VCL-Publication-Reselect-Version = "1";
