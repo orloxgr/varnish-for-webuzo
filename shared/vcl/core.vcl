@@ -1,6 +1,8 @@
 # Shared core policy. GPL-3.0-or-later.
 
 sub scp_init {
+    unset req.http.X-UltraCache-Delivery-Inline-Selection-Version;
+    unset req.http.X-UltraCache-VCL-Public-Selection-Inline-Version;
     unset req.http.X-SCP-Parent-Disabled;
     unset req.http.X-UltraCache-VCL-Guest-Inputs-Version;
     unset req.http.X-UltraCache-Delivery-Public-Source-Version;
@@ -88,6 +90,7 @@ sub scp_init {
         unset req.http.X-UltraCache-Public-Selection-Backend-Features-Version;
         unset req.http.X-UltraCache-Public-Selection-Public-Source-Version;
         unset req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version;
+        unset req.http.X-UltraCache-Public-Selection-Inline-Version;
         # These selectors also belong to the separately authenticated native
         # control protocol; ordinary/browser application requests cannot set them.
         unset req.http.X-UltraCache-Delivery-Reuse-Recipe;
@@ -245,6 +248,9 @@ sub scp_backend_fetch {
     call scp_delivery_authorization;
     unset bereq.http.X-UltraCache-Delivery-Authorization;
     call scp_mutation_backend_fetch;
+    unset bereq.http.X-UltraCache-Delivery-Inline-Selection-Version;
+    unset bereq.http.X-UltraCache-VCL-Public-Selection-Inline-Version;
+    unset bereq.http.X-UltraCache-Public-Selection-Inline-Version;
     unset bereq.http.X-UltraCache-Fragment-Delivery-Version;
     unset bereq.http.X-UltraCache-Fragment-Delivery-Route;
     unset bereq.http.X-UltraCache-Fragment-Caching-Enabled;

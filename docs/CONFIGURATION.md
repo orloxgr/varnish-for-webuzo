@@ -186,6 +186,17 @@ Webuzo's init scripts, service units or logrotate configuration.
 
 ## Webuzo integration
 
+### First-visit UltraCache delivery
+
+A compatible UltraCache WordPress plugin can negotiate inline selection for a
+first anonymous request without Cookie or Authorization headers. It runs the
+original application lifecycle once and returns the verified public source and
+complete guest response together. Actual issuer cookies reach only that visitor;
+later guest HITs do not replay them. If the public context changes, the existing
+source-selection path remains available. A page still being processed is
+composed for its current visitor with `private, no-store`, without admitting an
+unfinished guest publication. This negotiation adds no panel setting or service.
+
 ### Updating the authenticated UltraCache Warm integration
 
 Upload the new ZIP through **Webuzo Admin > Plugins** and activate/update the

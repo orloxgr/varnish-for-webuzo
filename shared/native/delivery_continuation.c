@@ -163,6 +163,7 @@ struct continuation {
     enum public_source_stage source_next;
     unsigned source_declined;
     unsigned source_projected, source_resolved_response, source_reselected, source_unstable;
+    unsigned inline_requested, inline_reply, inline_ephemeral;
     char *source_url, *source_cookie, *source_manifest;
     char *resolver_cookie, *projection_header;
     struct delivery_public_projection *projection;
@@ -225,6 +226,7 @@ static const char *delivery_personal_cookie(const struct continuation *d) {
 static int delivery_snapshot_headers(VRT_CTX, struct continuation *);
 static int public_selection_parse(VRT_CTX, struct continuation *);
 static int public_selection_accept(VRT_CTX, struct continuation *);
+static int inline_selection_parse(VRT_CTX, struct continuation *);
 static int warm_parent_select(VRT_CTX, struct continuation *);
 static int public_selection_vcl_event(enum vcl_event_e);
 static void reuse_registry_free(void);
@@ -275,6 +277,7 @@ static const hdr_t h_lookup_variant = HDR("X-SCP-Admin-Variant");
 static const hdr_t h_cookie_delivery = HDR("X-UltraCache-Cookie-Delivery");
 static const hdr_t h_guest_version = HDR("X-UltraCache-Delivery-Guest-Publication-Version");
 static const hdr_t h_guest_policy = HDR("X-UltraCache-Delivery-Guest-Publication-Policy");
+static const hdr_t h_inline_version = HDR("X-UltraCache-Delivery-Inline-Selection-Version");
 static const hdr_t h_guest_object_key = HDR("X-SCP-Guest-Key");
 static const hdr_t h_guest_object_manifest = HDR("X-SCP-Guest-Manifest");
 static const hdr_t h_guest_object_complete = HDR("X-SCP-Guest-Complete");
@@ -390,6 +393,11 @@ static int delivery_parse(VRT_CTX, struct continuation *d) {
         ok = delivery_fragment_envelope_parse_v1(d->body,d->length,d->request_id,d->url,
             d->fragment_batch,&d->fragment_results);
         if (ok) d->fragments = d->fragment_results->rendered;
+        free(d->body); d->body = NULL; d->length = d->capacity = 0;
+        return ok;
+    }
+    if (d->inline_reply) {
+        ok = inline_selection_parse(ctx,d);
         free(d->body); d->body = NULL; d->length = d->capacity = 0;
         return ok;
     }
@@ -1021,6 +1029,11 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Version"));
                 http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Public-Source-Role"));
             }
+            /* New feature stays literal: the compact v1 bit positions are a
+             * frozen negotiated contract with older applications. */
+            if (d->inline_requested && d->source_stage == SOURCE_RESOLVER && d->phase == D_PREPARE)
+                http_ForceHeader(ctx->http_bereq,h_inline_version,"1");
+            else http_Unset(ctx->http_bereq,h_inline_version);
             if (d->source_projected && d->phase == D_PREPARE) {
                 delivery_backend_version(ctx,HDR("X-UltraCache-Delivery-Public-Source-Projection-Version"),compact,&features);
                 if (d->projection_header && !d->source_declined && d->source_stage != SOURCE_RESOLVER)
@@ -1048,7 +1061,8 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 http_ForceHeader(ctx->http_bereq,h_wordpress_policy,d->wordpress_policy);
                 http_ForceHeader(ctx->http_bereq,h_selection_actions,d->selection_actions);
                 http_ForceHeader(ctx->http_bereq,h_selection_scope,d->selection_scope);
-                if (d->guest_requested && d->source_stage != SOURCE_CAPTURE && d->source_stage != SOURCE_RESOLVER) {
+                if (d->guest_requested && ((d->source_stage != SOURCE_CAPTURE && d->source_stage != SOURCE_RESOLVER) ||
+                        (d->inline_requested && d->source_stage == SOURCE_RESOLVER))) {
                     delivery_backend_version(ctx,h_guest_version,compact,&features);
                     http_ForceHeader(ctx->http_bereq,h_guest_policy,d->guest_policy);
                     http_ForceHeader(ctx->http_bereq,HDR("X-UltraCache-Delivery-Guest-Publication-Canonical-URL"),d->guest_canonical);
@@ -1152,7 +1166,7 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     struct continuation *d;
     const char *encoding, *recovery, *selection_version = NULL, *content_type = NULL, *contained = NULL, *outcome = NULL;
     unsigned i;
-    int owned, valid, source_only, source_operation, declined;
+    int owned, valid, source_only, source_operation, inline_operation, declined;
     if (!task || !task->key) return 0;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(task->key);
@@ -1165,6 +1179,8 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     }
     source_only = d->source_stage == SOURCE_CAPTURE;
     source_operation = source_only || d->source_stage == SOURCE_RESOLVER;
+    inline_operation = d->inline_requested && d->source_stage == SOURCE_RESOLVER;
+    d->inline_reply = http_CountHdr(ctx->http_beresp,h_inline_version) != 0;
     declined = source_operation && http_GetStatus(ctx->http_beresp) == 409 &&
         delivery_header_equals(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Version"),"1") &&
         delivery_header_equals(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Outcome"),"unavailable") &&
@@ -1175,14 +1191,14 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     if (declined) valid = 1;
     else if (d->selection_entry) {
         http_GetHdr(ctx->http_beresp,h_selection_version,&selection_version);
-        int declared = http_CountHdr(ctx->http_beresp,h_guest_version) || http_GetHdr(ctx->http_beresp,h_selection_version,&selection_version) ||
+        int declared = d->inline_reply || http_CountHdr(ctx->http_beresp,h_guest_version) || http_GetHdr(ctx->http_beresp,h_selection_version,&selection_version) ||
             (content_type && !strncasecmp(content_type,selection_content_type,sizeof(selection_content_type)-1));
         valid = declared ? selection_version && !strcmp(selection_version,"1") &&
             http_CountHdr(ctx->http_beresp,h_selection_version) == 1 &&
             content_type && !strncasecmp(content_type,selection_content_type,sizeof(selection_content_type)-1) &&
             (!content_type[sizeof(selection_content_type)-1] || content_type[sizeof(selection_content_type)-1] == ';') :
             http_GetStatus(ctx->http_beresp) >= 200 && http_GetStatus(ctx->http_beresp) <= 599;
-        if (valid && !declared && source_operation) valid = 0;
+        if (valid && !declared && source_operation && !inline_operation) valid = 0;
         if (valid && !declared) {
             /* Keep status, MIME, repeated owner cookies and the actual body
              * on this private PASS. No body copy, JSON parse or second fetch. */
@@ -1208,6 +1224,7 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
                 http_Unset(ctx->http_beresp,H_Set_Cookie); http_Unset(ctx->http_beresp,h_set_cookie2);
             }
             d->phase = D_RAW_PASS;
+            if (inline_operation) { d->source_declined = 1; d->source_stage = SOURCE_COMPLETE; }
             pthread_mutex_unlock(&lock); return 0;
         }
     } else if (d->fragment_batch && !d->fragment_error_status) {
@@ -1229,13 +1246,16 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
         return 1;
     }
     d->guest_reply = http_CountHdr(ctx->http_beresp,h_guest_version) != 0;
+    if (d->inline_reply) valid = valid && inline_operation && !declined &&
+        delivery_header_equals(ctx->http_beresp,h_inline_version,"1") && !d->guest_reply &&
+        !http_CountHdr(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Outcome"));
     if (source_operation && d->guest_reply) valid = 0;
     if (d->guest_reply) valid = valid && d->selection_entry && d->guest_requested &&
         delivery_header_equals(ctx->http_beresp,h_guest_version,"1") &&
         !http_CountHdr(ctx->http_beresp,H_Set_Cookie) && !http_CountHdr(ctx->http_beresp,h_set_cookie2);
     valid = valid && (declined || d->fragment_error_status || http_GetStatus(ctx->http_beresp) == 200) &&
         (!http_GetHdr(ctx->http_beresp,H_Content_Encoding,&encoding) || !strcmp(encoding,"identity"));
-    if (valid && d->source_projected && source_operation && !declined) {
+    if (valid && d->source_projected && source_operation && !declined && !d->inline_reply) {
         d->source_resolved_response = delivery_header_equals(ctx->http_beresp,
             HDR("X-UltraCache-Delivery-Public-Source-Outcome"),"resolved");
         valid = delivery_header_equals(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Version"),"1") &&

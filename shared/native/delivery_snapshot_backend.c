@@ -156,7 +156,19 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
         }
         remaining = d->public_deadline-ctx->now;
         if (!isfinite(remaining) || remaining < 0) remaining = 0;
-        if (d->selection_entry) {
+        if (d->inline_ephemeral) {
+            const char *surrogate = NULL;
+            /* A preparing generation is this original visitor's transient
+             * composition. Even an aggressive site policy cannot promote it. */
+            http_ForceHeader(ctx->http_beresp,HDR("X-UltraCache-Application-Private"),"inline-ephemeral");
+            http_ForceHeader(ctx->http_beresp,snapshot_cacheable,"0");
+            http_ForceHeader(ctx->http_beresp,HDR("X-UltraCache-Page-Cacheable"),"0");
+            http_ForceHeader(ctx->http_beresp,snapshot_surrogate_ttl,"0");
+            http_ForceHeader(ctx->http_beresp,H_Cache_Control,"private, no-store");
+            http_GetHdr(ctx->http_beresp,snapshot_surrogate_control,&surrogate);
+            http_ForceHeader(ctx->http_beresp,snapshot_surrogate_control,
+                surrogate && strstr(surrogate,"ESI/1.0") ? "ESI/1.0, no-store" : "no-store");
+        } else if (d->selection_entry) {
             const char *browser_control;
             /* The already-validated selected owner supplies the existing
              * application storage approval, never a new browser policy. */

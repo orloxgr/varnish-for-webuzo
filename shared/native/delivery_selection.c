@@ -681,6 +681,98 @@ done:
     return ok;
 }
 
+/* A negotiated original resolver can finish without repeating its application
+ * lifecycle. Reuse the strict typed payload parsers, never infer a source from
+ * the rendered guest or accept a preparing parent as a durable publication. */
+static int inline_selection_payload(struct reader *r, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **source, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, const char **reason) {
+    unsigned seen = 0;
+    if (!take(r,'{')) return 0;
+    for (;;) {
+        struct text key;
+        unsigned bit;
+        if (!string(r,&key) || !take(r,':')) return 0;
+        if (equal(key,"sourcePublic")) bit = 1;
+        else if (equal(key,"guestPublic")) bit = 2;
+        else if (equal(key,"selectedPublic")) bit = 4;
+        else if (equal(key,"privateDocument")) bit = 8;
+        else return 0;
+        if (seen&bit) return 0;
+        seen |= bit;
+        if (bit == 1) {
+            if (!selected_public(r,policy,wordpress_policy,source,1,1,reason)) return 0;
+        } else if (bit == 2) {
+            if (*selection || !guest_public(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason)) return 0;
+        } else if (bit == 4) {
+            if (*selection || !selected_public(r,policy,wordpress_policy,selection,0,1,reason) ||
+                (*selection)->parent->fresh_remaining != 0) return selection_reject(reason,"inline-ephemeral-freshness");
+        } else if (!private_document_type(r,document,0)) return 0;
+        if (take(r,'}')) break;
+        if (!take(r,',')) return 0;
+    }
+    if (seen == 3) {
+        if (!delivery_public_projection_equal((*source)->resolved,(*selection)->resolved) ||
+            strcmp((*source)->manifest,(*selection)->guest_source_manifest) ||
+            strcmp((*source)->parent->generation,(*selection)->guest_source_generation))
+            return selection_reject(reason,"inline-source-binding");
+        return 1;
+    }
+    return seen == 4 || seen == 8;
+}
+int delivery_inline_selection_parse(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **source, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, const char **reason) {
+    struct reader r;
+    unsigned seen = 0;
+    int ok = 0;
+    if (reason) *reason = NULL;
+    if (!source || !selection || !document) return selection_reject(reason,"inline-input");
+    *source = NULL; *selection = NULL; *document = NULL;
+    if (!body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
+        !wordpress_policy || !guest_policy || !epoch || !delivery_selection_scope_valid(scope))
+        return selection_reject(reason,"inline-input");
+    r.buffer = malloc(length+1); r.length = length; r.offset = 0;
+    if (!r.buffer) return selection_reject(reason,"inline-allocation");
+    memcpy(r.buffer,body,length); r.buffer[length] = 0;
+    if (!take(&r,'{')) goto done;
+    for (;;) {
+        struct text key,text;
+        uint64_t schema;
+        unsigned bit;
+        if (!string(&r,&key) || !take(&r,':')) goto done;
+        if (equal(key,"schemaVersion")) bit = 1;
+        else if (equal(key,"requestId")) bit = 2;
+        else if (equal(key,"originalUrl")) bit = 4;
+        else if (equal(key,"inlineSelection")) bit = 8;
+        else goto done;
+        if (seen&bit) goto done;
+        seen |= bit;
+        if (bit == 1) { if (!number(&r,&schema) || schema != 1) goto done; }
+        else if (bit == 2 || bit == 4) {
+            if (!string(&r,&text) || !equal(text,bit == 2 ? request_id : original_url)) {
+                selection_reject(reason,bit == 2 ? "inline-request-binding" : "inline-url-binding"); goto done;
+            }
+        } else if (!inline_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
+            source,selection,document,reason)) goto done;
+        if (take(&r,'}')) break;
+        if (!take(&r,',')) goto done;
+    }
+    whitespace(&r); ok = seen == 15 && r.offset == length;
+done:
+    free(r.buffer);
+    if (!ok) {
+        selection_reject(reason,"inline-grammar");
+        delivery_selection_free(*source); *source = NULL;
+        delivery_selection_free(*selection); *selection = NULL;
+        delivery_private_document_free(*document); *document = NULL;
+    }
+    return ok;
+}
+
 int delivery_cookie_action(const char *rules, const char *name, size_t length) {
     const char *p = rules;
     if (!p) return 0;

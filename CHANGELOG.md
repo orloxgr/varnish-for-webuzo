@@ -5,6 +5,19 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.36 — 2026-12-01
+
+- Let compatible UltraCache applications complete a first anonymous request in
+  one original application execution, returning a bound public source and
+  complete guest response together. Keep source generation, policy, scope and
+  guest-proof validation, with real issuer cookies delivered only to their owner.
+- Compose unfinished publications for their current visitor with zero freshness
+  and explicit private/no-store metadata, including in aggressive mode. Do not
+  publish unfinished guest objects or repeat the application just to fall back.
+- Retain the existing source-selection flow for changed public contexts, older
+  application negotiation and existing-cookie requests. Basic behavior and the
+  compact backend feature contract are unchanged.
+
 ## 0.13.35 — 2026-11-30
 
 - Reuse the existing privileged loopback HTTP listener for authenticated origin

@@ -105,6 +105,12 @@ int delivery_guest_selection_parse_diagnostic(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **selection, const char **reason);
+/* Additive original-input completion. Legacy role grammars stay unchanged. */
+int delivery_inline_selection_parse(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **source, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, const char **reason);
 void delivery_selection_free(struct delivery_public_selection *selection);
 /* Ordered action TAB kind TAB literal-name LF, from the effective resolver. */
 int delivery_selection_candidate(const struct delivery_public_selection *selection,

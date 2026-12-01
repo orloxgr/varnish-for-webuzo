@@ -36,6 +36,7 @@ struct public_declaration {
     char *site, *host, *scope, *wordpress_policy, *names, *guest_policy;
     unsigned public_source;
     unsigned public_projection;
+    unsigned inline_selection;
     unsigned backend_features;
     unsigned parent_enabled; /* metadata/fragment authority may remain active */
     struct guest_input_publication *guest_inputs[BUCKETS]; /* publication metadata, no visitor state */
@@ -203,6 +204,8 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
             HDR("X-UltraCache-Public-Selection-Public-Source-Version"),"1");
         next->public_projection = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Public-Source-Projection-Version"),"1");
+        next->inline_selection = delivery_header_equals(ctx->http_req,
+            HDR("X-UltraCache-Public-Selection-Inline-Version"),"1");
         if (!next->site || !next->host || !next->scope || !next->wordpress_policy || !next->names || !next->guest_policy) { public_declaration_free(next); return 0; }
     }
     pthread_mutex_lock(&lock);
@@ -214,7 +217,8 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
          * An actual policy/owner change drops the associated input evidence. */
         if (next && !strcmp(old->wordpress_policy,next->wordpress_policy) &&
             !strcmp(old->names,next->names) && !strcmp(old->guest_policy,next->guest_policy) &&
-            old->public_source == next->public_source && old->public_projection == next->public_projection) {
+            old->public_source == next->public_source && old->public_projection == next->public_projection &&
+            old->inline_selection == next->inline_selection) {
             memcpy(next->guest_inputs,old->guest_inputs,sizeof(old->guest_inputs));
             memset(old->guest_inputs,0,sizeof(old->guest_inputs));
         }
@@ -279,6 +283,14 @@ VCL_BOOL vmod_selection_public_projection(VRT_CTX, VCL_STRING site, VCL_STRING h
     (void)ctx;
     pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
     available = p && p->public_projection;
+    pthread_mutex_unlock(&lock); return available;
+}
+VCL_BOOL vmod_selection_inline(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    struct public_declaration *p;
+    int available;
+    (void)ctx;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->inline_selection;
     pthread_mutex_unlock(&lock); return available;
 }
 /* An existing authenticated refill can prime the ordinary parent as well as
@@ -485,7 +497,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     struct public_declaration *declaration;
     const char *host = NULL, *method = ctx->http_req->hd[HTTP_HDR_METHOD].b;
     char *names = NULL, *wordpress_policy = NULL, *scope = NULL, *actions;
-    int has_variant, found, guest, paired, source_available = 0, projection_available = 0, before_lookup;
+    int has_variant, found, guest, paired, source_available = 0, projection_available = 0, inline_available = 0, before_lookup;
     struct guest_request *g = guest_context(ctx);
     unsigned i;
     if ((reselect ? (!d || d->phase != D_RESELECT_READY || !d->reselect_attempted || d->failed ||
@@ -503,6 +515,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         names = strdup(declaration->names); wordpress_policy = strdup(declaration->wordpress_policy); scope = strdup(declaration->scope);
         source_available = declaration->public_source;
         projection_available = declaration->public_projection;
+        inline_available = declaration->inline_selection;
     }
     pthread_mutex_unlock(&lock);
     if (!found) return reselect ? -1 : 0;
@@ -596,6 +609,10 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
             !(d->source_cookie = delivery_selection_projection(d->cookie,d->selection_rules))) return -1;
         d->source_projected = projection_available;
         d->source_stage = projection_available ? SOURCE_RESOLVER : SOURCE_CAPTURE;
+        /* This additive operation runs the real original route. Never grant
+         * it by deleting a Shared cookie or reusing an authenticated Warm. */
+        d->inline_requested = inline_available && projection_available && guest && g->eligible &&
+            !g->warm_requested && !d->cookie && !http_CountHdr(ctx->http_req,H_Authorization);
     }
     if (!reselect) for (i = 0; i < 6; ++i)
         if (!delivery_copy_header(ctx->http_req,conditional_headers[i],&d->conditional[i])) return -1;
@@ -710,6 +727,48 @@ static int public_selection_accept(VRT_CTX, struct continuation *d) {
     }
     d->snapshot_ready = d->recovery_ready = 1;
     return 1;
+}
+static int inline_selection_parse(VRT_CTX, struct continuation *d) {
+    struct delivery_public_selection *source = NULL;
+    struct delivery_public_projection *projection = NULL;
+    const struct delivery_public_projection *resolved;
+    char *header = NULL, *cookie = NULL;
+    int ok = delivery_inline_selection_parse(d->body,d->length,d->request_id,d->url,
+        d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
+        &source,&d->selection,&d->document,&d->diagnostic_reason);
+    if (!ok) goto done;
+    if (d->document) {
+        guest_disable(ctx); d->guest_requested = 0;
+        d->source_declined = 1; d->source_stage = SOURCE_COMPLETE;
+        goto done;
+    }
+    resolved = source ? source->resolved : d->selection->resolved;
+    /* A changed public tuple belongs to the existing resolver/capture path,
+     * never to this absent-Cookie input shortcut. */
+    cookie = delivery_public_projection_cookie(resolved,d->selection_rules);
+    header = delivery_public_projection_header(resolved);
+    ok = cookie && d->lookup_variant && !strcmp(cookie,d->lookup_variant) && header &&
+        delivery_public_projection_header_parse(header,strlen(header),&projection);
+    if (!ok) { d->diagnostic_reason = "inline-public-projection"; goto done; }
+    ok = delivery_source_resolver_update(d,projection);
+    if (!ok) goto done;
+    projection = NULL; /* resolver update owns it */
+    d->source_manifest = strdup(source ? source->manifest : d->selection->manifest);
+    memcpy(d->source_generation,source ? source->parent->generation : d->selection->parent->generation,65);
+    d->source_deadline = d->prepare_response_time+(double)(source ?
+        source->parent->fresh_remaining : d->selection->parent->fresh_remaining);
+    if (!d->source_manifest) { ok = 0; goto done; }
+    if (!d->selection->guest) {
+        /* The strict parser permits only a zero-freshness ephemeral parent.
+         * Its real fragments/cookies belong to this visitor, not a guest HIT. */
+        guest_disable(ctx); d->guest_requested = 0; d->inline_ephemeral = 1;
+    }
+    d->source_stage = SOURCE_PERSONAL;
+    ok = public_selection_accept(ctx,d);
+done:
+    free(header); free(cookie); delivery_public_projection_free(projection);
+    delivery_selection_free(source);
+    return ok;
 }
 static int warm_parent_select(VRT_CTX, struct continuation *d) {
     struct guest_request *g = guest_context(ctx);
