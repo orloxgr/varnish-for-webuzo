@@ -1,12 +1,12 @@
 # Parallel ESI lab handoff
 
-Status on 2026-12-02: **Webuzo runtime scenarios are UNEXECUTED.**
-Guest access has recovered; builds await the corrected shared optional module
-and its new actual Hestia qualification.
+Status on 2026-12-02: **Both Webuzo native assembly qualification cases passed.**
+Full platform lifecycle and composition/error checks remain pending.
 
 This is an unreleased source implementation on `main`, retaining version
-`0.13.40`. No Webuzo compatibility witness has been created or admitted. It is
-not a completed Webuzo runtime qualification or authorization to deploy.
+`0.13.40`. The isolated native runner created a matching private Webuzo witness
+and verified it through the existing candidate owner. This is scoped native
+assembly evidence; full platform qualification and deployment remain pending.
 
 ## Source implementation
 
@@ -26,7 +26,8 @@ The earlier pESI build failed a separate actual Hestia nested/gzip/error check:
 serial delivery completed while parallel delivery ended with an incomplete
 response. A reviewed two-file optional-module patch is now bound into new build
 inputs and a new recipe. Source-only patch checks are separate from native
-qualification; no corrected Webuzo module has been built or admitted.
+qualification. A new Webuzo module was subsequently built with the actual
+installed compiler and SDK and passed the two assembly cases below.
 
 Compatibility identifies the engine/SDK, exact modules, executable generator
 closure and relevant ESI semantics. Domain/account/token/port identities,
@@ -48,14 +49,35 @@ Python and JavaScript syntax, repository privacy checks, configured Gitleaks
 scanning and source review passed for the pending source. These are static
 checks, not execution of the Webuzo manager, panel or prestart lifecycle.
 
+Exactly two native cases then passed against the same newly built Webuzo modules:
+
+1. Public siblings overlap with event-gated reverse completion while the
+   delivered HTML retains the correct order; serial behavior provides the
+   baseline.
+2. Prepared private fragments stay isolated between two concurrent visitors,
+   including per-visitor cookies and repeated requests on the same HTTP/1
+   connection, while sharing the public parent and public fragments.
+
+These ran the actual Webuzo policy wrapper and unprivileged service identity on
+an owned Unix listener. The existing publisher exposed the verified immutable
+library to that identity; the existing candidate and qualification owners wrote
+and read back the matching witness. No synthetic witness or Hestia witness was
+used. This cycle did not exercise the complete Nginx/Apache panel route.
+
+The initial optional-module link failed because the owned zlib library path was
+absent from that build environment. A scoped compiler/linker environment fixed
+it. The first qualification attempt subsequently stopped at a fixture insertion
+assertion; the fixture-only correction reused the same binaries. Failed logs
+were retained, and the two failed cases then passed without any later repetition.
+
 The coordinator has separate Hestia native and WordPress integration evidence.
 That evidence does not substitute for this adapter's own wrapper, permission,
 capability and lifecycle checks or authorize a Webuzo witness for a different
 configuration.
 
-## Pending Webuzo execution
+## Pending Webuzo platform execution
 
-The next admitted cycle contains these two scenarios; neither ran:
+The following platform work remains pending a separately admitted cycle:
 
 1. Actual Webuzo wrapper and per-site off/on transitions, real authenticated
    capability roundtrips, independent public sibling overlap with ordered HTML,
@@ -66,8 +88,9 @@ The next admitted cycle contains these two scenarios; neither ran:
    Prepared private-owner assertions belong to the restored qualified path in
    this flow, without expanding it into an unrelated test matrix.
 
-Execution must include the actual unprivileged Webuzo cache manager and its
-read access to the published library. Compatibility receipts must refer to the
+The native assembly cycle already exercised the actual unprivileged cache
+manager and its read access to the published library. Platform execution must
+add the real native apply/control observations. Compatibility receipts refer to the
 exact executed source and module inputs; source or import success alone is not
 a passing result. There are no permanent tests per site or worker restart.
 
@@ -84,8 +107,15 @@ attempt. The VM was shut down cleanly and restored to its initial off state.
 Later, the documented pinned guest entry succeeded after the current boot.
 Read-only disk and installed tool/SDK inventories completed. The guest has free
 space and inodes; the installed SDK matches the pinned revision. Missing build
-tools were cached privately on the host without installing them in the guest.
-The guest remains on in its current user-confirmed state. Snapshots, guest settings,
+tools were cached privately on the host and then extracted only into an owned
+build prefix. Installed system packages were unchanged. The new cookie and pESI
+modules were built there with the real compiler, SDK and matching zlib bytes.
+
+The exact build source, corrected deployed fixture, dependency closure, binaries,
+receipts, both successful scenario records and earlier failed attempts were
+exported privately and rehashed on the host. After a zero-reference process check,
+the owned guest prefix and matching uploads were removed. Global modules remained
+unchanged. Both VMs remain on in their current user-confirmed state. Snapshots, guest settings,
 credentials, firewall/network policy and production were not changed to force
 access or a passing result.
 
