@@ -81,8 +81,15 @@ def wait():
             managed.get('ActiveState') in ('failed','inactive','deactivating')):
             raise RuntimeError('The owned Varnish service stopped or failed before readiness')
         pid=managed.get('MainPID','')
-        if managed.get('ActiveState')=='active' and (not pid.isdecimal() or int(pid)<1 or _process(int(pid)) is None):
+        has_manager=pid.isdecimal() and int(pid)>0
+        manager=_process(int(pid)) if has_manager else None
+        if ((managed.get('ActiveState')=='active' and (managed.get('SubState')=='exited' or not has_manager)) or
+            (has_manager and manager is None)):
             raise RuntimeError('The owned Varnish manager exited before readiness')
+        if managed.get('ActiveState')=='activating' and not has_manager:
+            # Start-pre has no manager yet; an unrelated CLI reply cannot make
+            # this actual unit ready before its own process exists.
+            time.sleep(.1);continue
         try:
             child=admin('status').strip()
         except CLIUnavailable:

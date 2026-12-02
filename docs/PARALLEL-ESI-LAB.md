@@ -93,6 +93,27 @@ validation errors were retained; only that test endpoint was relocated before
 the two failed cases were rerun successfully on the same binaries. The owned
 processes and roots were cleaned after private export and zero-reference checks.
 
+## Optional retirement filesystem evidence
+
+Two allocated POSIX filesystem-only cases passed on the unchanged retirement
+helper. Actual retained historical and current build receipts, DSO bytes, BSD
+notice and qualification evidence were used as file inputs; no module was
+loaded and the unload callback was explicitly a fixture, not native proof.
+
+The first case removed known owned artifacts with one known library already
+absent, repeated the operation without further removals, and preserved unrelated
+file hashes and permissions. The second induced a real `ENOTEMPTY` after moving
+the unchanged ownership receipt, recorded the partial state and identical proof
+bytes, refused an unknown neighbor without changing the tree, and completed a
+retry after removing the fixture obstruction. Directory fsync completions and
+the actual reports were retained privately with the source and input bytes.
+
+Both cases passed in 0.041 seconds. Global module hashes and permissions remained
+unchanged. The exported evidence was rehashed on the host before guarded cleanup
+of the owned prefix and matching uploads. Both VM power states were unchanged.
+This verifies filesystem retirement only; actual process unloading, conditional
+restart, readiness and qualification of the changed source remain separate work.
+
 ## Pending Webuzo platform execution
 
 The following platform work remains pending a separately admitted cycle:
