@@ -54,9 +54,11 @@ activate a VCL, or grant permission to use parallel ESI. A manifest always recor
 owners remain responsible for native trust and runtime compatibility.
 
 Receipt fields are explicitly selected and checked for private path/key markers.
-That check is not a general secret detector. The exact qualified pESI ELF retains
-build paths in its debug data. Its bytes are deliberately preserved: stripping
-would create a different binary. The resulting package must remain private and
+That check is not a general secret detector. Native ELF files can retain build
+paths in debug data; an earlier qualified pESI artifact did so. A false
+`containsEmbeddedBuildPaths` marker does not establish public privacy approval.
+Exact bytes are deliberately preserved: stripping would create a different
+binary. The resulting package must remain private and
 must not be attached to a public release or committed to Git.
 
 ## Patched-module provenance
@@ -79,7 +81,14 @@ runtime capability, build-receipt or qualification schema versions.
 Before the module patch, two checks ran against the retained qualified artifacts: an exact-byte,
 deterministic roundtrip and malformed payload/receipt/path rejection. Both passed.
 The checks also confirmed that packaging left the frozen runtime source files
-unchanged. The schema 2 roundtrip awaits an actual newly built and qualified
-patched artifact; it has not been claimed from the earlier schema 1 inputs.
+unchanged. The two schema 2 checks subsequently passed against the actual new
+patched Hestia artifact and its separately retained matching lab witness. They
+preserved its Hestia source attribution and exact binaries and exercised the
+same deterministic roundtrip and malformed-input rejection. No earlier receipt
+was rewritten or admitted as proof of the new binary.
+
+These are offline packaging results, not a Webuzo runtime qualification or proof
+that the ZIP verifier executed the native scenarios. Actual native execution
+remains attributable to the separate lab evidence owner.
 Without explicit private inputs these tests skip; a skip is not
 qualification evidence. No VM, compiler or native runtime was invoked for them.
