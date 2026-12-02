@@ -87,9 +87,12 @@ nested public/private, nonce and form correctness.
 
 Before application execution, the native owner captures the installation's
 public fill revision and current scope/incarnation/policies. Authenticated
-host, exact, HTML, tag and legacy/soft invalidation paths revoke pending fills
-under the existing actor lock. An already-active native mutation also declines
-new seeding; BEGIN/COMMIT and actual generation changes fence work in flight.
+host, exact, HTML, public tag and legacy/soft invalidation paths revoke pending
+fills under the existing actor lock. Opaque private-tag BEGIN/COMMIT, generation
+publication and tag retirement retain their private CAS/revision checks, but do
+not revoke public fills or block their admission. Applications invalidate public
+content through the public purge path, just as for already committed public
+objects. Scope, incarnation and policy changes still fence work in flight.
 This does not change which already committed objects a targeted BAN affects.
 
 Final source checks and parent resume use that authority. Metadata-only native

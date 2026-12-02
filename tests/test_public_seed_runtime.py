@@ -101,7 +101,7 @@ def large_application(padding=0):
 @unittest.skipUnless(shutil.which('varnishd') and os.environ.get('SCP_TEST_COOKIE_MODULE'),
                      'An isolated matching native module is required; skip is not acceptance')
 class PublicSeedRuntime(unittest.TestCase):
-    def declare(self,get,compact=False,names=''):
+    def declare(self,get,compact=False,names='',caching=True):
         extra={
             'X-UltraCache-Public-Selection-Public-Source-Version':'1',
             'X-UltraCache-Public-Selection-Public-Source-Projection-Version':'1',
@@ -113,7 +113,7 @@ class PublicSeedRuntime(unittest.TestCase):
             'X-UltraCache-Public-Selection-Reuse-Policy':'c'*64,
             'X-UltraCache-Fragment-Delivery-Version':'1',
             'X-UltraCache-Fragment-Delivery-Route':'/index.php',
-            'X-UltraCache-Fragment-Caching-Enabled':'1',
+            'X-UltraCache-Fragment-Caching-Enabled':'1' if caching else '0',
             'X-UltraCache-Fragment-Public-Seed-Version':'1'}
         if compact: extra['X-UltraCache-Public-Selection-Backend-Features-Version']='1'
         response=control(get,enabled=True,names=names,extra=extra)
@@ -176,6 +176,32 @@ class PublicSeedRuntime(unittest.TestCase):
         response=control(get,'host-ban',extra={'X-UltraCache-Object-Expression':
             'obj.http.X-Cache-Object-Host == "example.test" && obj.http.X-Cache-Object-URL ~ ".*"'})
         self.assertEqual(response[0],200,response)
+
+    def test_fragment_cache_disabled_retains_negotiated_legacy_delivery_without_a_seed_plan(self):
+        from test_guest_projected_variant import ProjectedGuests
+        from test_projected_variant_lookup import NAMES,VARIANT_CHOICES
+        app=ProjectedGuests();cold_features=[];children=[]
+        def origin(path,headers):
+            if path==FAST:
+                children.append(path)
+                return 'current-child-'+str(len(children)),fields(0)
+            if headers.get('X-UltraCache-Delivery-Phase')=='public-select':
+                cold_features.append(headers.get('X-UltraCache-VCL-Fragment-Public-Seed-Version'))
+            return app(path,headers)
+        with proxy('ultracache',origin,management=True,policies=VARIANT_CHOICES) as get:
+            self.declare(get,names=','.join(NAMES),caching=False)
+            first=self.response(get,'/seed-retention-disabled')
+            self.assertTrue(cold_features)
+            self.assertTrue(all(value is None for value in cold_features),
+                            'Capability does not grant a plan without a request-owned seed context')
+            calls=len(app.calls)
+            second=self.response(get,'/seed-retention-disabled')
+            self.assertEqual((second[2],len(app.calls)),(first[2],calls),'Ordinary parent retention remains enabled')
+            direct=self.response(get,FAST)
+            self.assertNotEqual(cache(direct[1]),'HIT')
+            repeated=self.response(get,FAST)
+            self.assertNotEqual(cache(repeated[1]),'HIT')
+            self.assertNotEqual(repeated[2],direct[2],'Disabled child retention executes current responses')
 
     def test_negotiated_bit19_keeps_cold_and_hot_batch_under_existing_header_budget(self):
         from test_backend_mutation_header_budget import FEATURE_HEADERS
@@ -261,23 +287,63 @@ class PublicSeedRuntime(unittest.TestCase):
             following=self.response(get,'/seed-hot-race')
             self.assertEqual((following[2],len(app.calls)),(result[2],2))
 
-    def test_existing_active_mutation_declines_seeding_until_the_actual_writer_commits(self):
+    def test_private_tag_bookkeeping_preserves_public_fills_and_private_cas(self):
         from test_reuse_authority import NativeReuseAuthority
         authority=NativeReuseAuthority()
-        app=SeedApplication()
+        app=SeedApplication();writes=[]
         with proxy('ultracache',app,management=True) as get:
             self.declare(get)
+            def private_write():
+                # Model unrelated private-provider bookkeeping during both
+                # cold rendering and a hot public subset callback. These are
+                # real native controls, never a public purge or a mock fence.
+                old=authority.ready(get)
+                transaction=authority.begin(get,old,'synthetic-private-write-'+str(len(writes)))
+                retry=authority.begin(get,transaction,'synthetic-private-write-'+str(len(writes)))
+                self.assertEqual(retry['remainingMutations'],1)
+                self.assertEqual(authority.publish(get,retry,status=409)['reason'],'mutation-active')
+                done=authority.commit(get,transaction)
+                self.assertNotEqual(done['revision'],old['revision'])
+                self.assertEqual(authority.publish(get,old,status=409)['reason'],'revision-changed')
+                authority.call(get,'private-mutation-ack',done,extra={
+                    'X-UltraCache-Private-Transaction':done['transaction'],
+                    'X-UltraCache-Private-Lease':done['lease']})
+                published=authority.publish(get,authority.observe(get),'e'*64)
+                changed=authority.publish(get,published,'f'*64)
+                self.assertNotEqual(changed['revision'],published['revision'])
+                authority.call(get,'private-tag-retire',changed)
+                recreated=authority.observe(get)
+                self.assertEqual(recreated['state'],'unbound')
+                self.assertNotEqual(recreated['revision'],changed['revision'])
+                writes.append(True)
+            app.on_cold=private_write
+            first=self.response(get,'/seed-private-bookkeeping')
+            self.assertEqual(first[2],'<html>[fast-1][slow-1]</html>')
+            self.assertEqual((len(app.calls),app.normal,len(writes)),(1,[],1))
+            self.assertEqual(control(get,'exact-purge',path=FAST,scope=None)[0],200)
+            app.on_batch=private_write
+            second=self.response(get,'/seed-private-bookkeeping')
+            self.assertEqual((cache(second[1]),second[2]),('HIT','<html>[fast-2][slow-1]</html>'))
+            self.assertEqual((len(app.calls),app.batches,app.normal,len(writes)),(1,[[FAST]],[],2))
+            following=self.response(get,'/seed-private-bookkeeping')
+            self.assertEqual((cache(following[1]),following[2]),('HIT',second[2]))
+            self.assertEqual(len(app.batches),1)
+            # An outstanding private writer also remains a private fence,
+            # without changing public admission or committed public HITs.
             current=authority.ready(get)
             transaction=authority.begin(get,current,'synthetic-public-seed-active')
             result=self.response(get,'/seed-active-writer')
-            self.assertEqual(result[2],'<html>[fast-2][slow-2]</html>')
-            self.assertEqual(set(app.normal),{FAST,SLOW},'Existing HTTP fallback, no inferred public batch authority')
-            authority.commit(get,transaction)
-            self.ban_host(get)
-            app.normal.clear()
-            result=self.response(get,'/seed-after-writer')
-            self.assertEqual(result[2],'<html>[fast-3][slow-3]</html>')
-            self.assertEqual(app.normal,[])
+            self.assertEqual(result[2],second[2],'Existing fresh public objects keep their ordinary keys')
+            self.assertEqual((len(app.calls),app.normal),(2,[]))
+            self.assertEqual(authority.publish(get,transaction,status=409)['reason'],'mutation-active')
+            done=authority.commit(get,transaction)
+            self.assertEqual(authority.publish(get,current,status=409)['reason'],'revision-changed')
+            authority.call(get,'private-mutation-ack',done,extra={
+                'X-UltraCache-Private-Transaction':done['transaction'],
+                'X-UltraCache-Private-Lease':done['lease']})
+            following=self.response(get,'/seed-active-writer')
+            self.assertEqual((cache(following[1]),following[2]),('HIT',result[2]))
+            self.assertEqual((len(app.calls),app.normal),(2,[]))
 
     def test_second_real_purge_is_an_explicit_finite_conflict_without_stale_success(self):
         app=SeedApplication()

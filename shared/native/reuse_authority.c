@@ -60,7 +60,6 @@ struct reuse_scope {
     char native_policy[65], wordpress_policy[65], policy[65];
     unsigned char reuse_key[32]; /* authenticated purpose-separated key, never raw site credential */
     unsigned enabled, revision_pending;
-    size_t active_mutations; /* actual BEGIN/COMMIT writers, not request liveness */
     char *fragment_route; /* authenticated exact installation index path */
     unsigned fragment_cache_disabled;
     struct fragment_discovery *fragment_discoveries;
@@ -599,6 +598,8 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
     if (!public_policy(id)) goto reply;
     tag = reuse_tag_find(scope,id,!strcmp(operation,"private-mutation-begin"));
     if (!tag) { status = 409; reason = "authority-unavailable"; goto reply; }
+    /* These opaque private-tag operations retain their per-tag CAS and writer
+     * fences. Public objects, pending or committed, use public invalidation. */
     if (!strcmp(operation,"private-generation-publish")) {
         const char *generation = reuse_single(ctx->http_req,HDR("X-UltraCache-Private-Generation"));
         if (!reuse_scope_ready(scope)) { status = 409; reason = "scope-unavailable"; goto reply; }
@@ -614,8 +615,6 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
          * extra publication revision would reject this fresh first fill.
          * A different still-known generation remains a real invalidation. */
         if (*tag->generation && strcmp(tag->generation,generation)) {
-            struct public_declaration *p = public_declaration(scope->site,scope->host,scope->scope);
-            if (p) public_seed_revoke_locked(p);
             if (!reuse_random_id(tag->revision)) { status = 503; reason = "identity-unavailable"; goto reply; }
             memcpy(tag->content_revision,tag->revision,65);
         }
@@ -626,8 +625,6 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
         struct reuse_tag **position;
         if (!expected || strcmp(expected,tag->revision)) { status = 409; reason = "revision-changed"; goto reply; }
         if (tag->transactions) { status = 409; reason = "transaction-unacknowledged"; goto reply; }
-        struct public_declaration *p = public_declaration(scope->site,scope->host,scope->scope);
-        if (p) public_seed_revoke_locked(p);
         position = &scope->tags[reuse_hash(id)%scope->tag_capacity];
         while (*position && *position != tag) position = &(*position)->next;
         *position = tag->next; --scope->tag_count; reuse_tag_free(tag); tag = NULL;
@@ -653,12 +650,8 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
                 status = 409; reason = "revision-changed"; goto reply;
             }
             if (!transaction) {
-                if (scope->active_mutations == SIZE_MAX) { status = 503; reason = "authority-memory"; goto reply; }
-                struct public_declaration *p = public_declaration(scope->site,scope->host,scope->scope);
-                if (p) public_seed_revoke_locked(p);
                 transaction = reuse_transaction_begin(tag,transaction_id);
                 if (!transaction) { status = 503; reason = "authority-memory"; goto reply; }
-                ++scope->active_mutations;
                 if (request_id) {
                     /* Provenance of an already authenticated event, not PHP
                      * liveness. Shutdown writers may outlive a backend task. */
@@ -672,11 +665,8 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
         if (!transaction || !lease || strcmp(lease,transaction->lease)) { transaction = NULL; status = 409; reason = "unknown-lease"; goto reply; }
         if (!strcmp(operation,"private-mutation-commit")) {
             if (transaction->active) {
-                struct public_declaration *p = public_declaration(scope->site,scope->host,scope->scope);
-                if (p) public_seed_revoke_locked(p);
                 if (!reuse_random_id(tag->revision)) { status = 503; reason = "identity-unavailable"; goto reply; }
                 memcpy(tag->content_revision,tag->revision,65);
-                if (scope->active_mutations) --scope->active_mutations;
                 transaction->active = 0; tag->clean = 0; tag->generation[0] = 0;
                 memcpy(transaction->completed_revision,tag->revision,65);
             }

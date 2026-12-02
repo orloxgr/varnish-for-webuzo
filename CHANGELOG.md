@@ -5,6 +5,16 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.39 — 2026-12-02
+
+- Keep public fragment fills independent of unrelated private-tag bookkeeping.
+  Private BEGIN/COMMIT, generation publication and tag retirement retain their
+  private authority checks without causing spurious public seed conflicts.
+- Preserve actual public purge invalidation, policy and installation bindings,
+  current-selection retry, and private fragment writer/revision checks.
+- Remove the unused scope-wide private writer counter. Public fragments use the
+  same invalidation semantics while filling as after ordinary cache admission.
+
 ## 0.13.38 — 2026-12-02
 
 - Fill public fragment cache objects from the compatible UltraCache application's

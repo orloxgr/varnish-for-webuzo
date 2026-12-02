@@ -12,13 +12,15 @@ static struct public_fill_receipt *public_seed_receipt(const struct continuation
         if (!strcmp(r->token,d->public_seed->receipt)) return r;
     return NULL;
 }
-/* Caller holds the same actor lock as registration and actual invalidations. */
+/* Caller holds the same actor lock as registration and actual public
+ * invalidations. Opaque private-tag writers fence private reuse, not PUBLIC
+ * admission; public fills and committed objects follow the public purge path. */
 static int public_seed_current(const struct continuation *d) {
     const struct public_seed_context *s = d ? d->public_seed : NULL;
     const struct public_declaration *p = s ? public_declaration(d->site,d->host,s->scope) : NULL;
     const struct reuse_scope *owner = s ? reuse_scope_find(d->site,d->host,s->scope) : NULL;
     const struct public_fill_receipt *r = public_seed_receipt(d);
-    return s && p && p->public_seed && r && r->state != 2 && reuse_scope_ready(owner) && !owner->active_mutations && !owner->fragment_cache_disabled &&
+    return s && p && p->public_seed && r && r->state != 2 && reuse_scope_ready(owner) && !owner->fragment_cache_disabled &&
         p->public_fill_revision == s->revision && !strcmp(owner->incarnation,s->incarnation) &&
         !strcmp(owner->revision,s->scope_revision) &&
         !strcmp(owner->native_policy,d->selection_policy) && !strcmp(p->wordpress_policy,d->wordpress_policy);
@@ -47,7 +49,7 @@ static int public_seed_capture(VRT_CTX, struct continuation *d) {
     pthread_mutex_lock(&lock);
     p = public_declaration(d->site,d->host,d->selection_scope);
     owner = reuse_scope_find(d->site,d->host,d->selection_scope);
-    if (!p || !p->public_seed || !reuse_scope_ready(owner) || owner->active_mutations || owner->fragment_cache_disabled) { pthread_mutex_unlock(&lock); return 1; }
+    if (!p || !p->public_seed || !reuse_scope_ready(owner) || owner->fragment_cache_disabled) { pthread_mutex_unlock(&lock); return 1; }
     s = calloc(1,sizeof(*s)); r = calloc(1,sizeof(*r));
     if (!s || !r) { free(s); free(r); pthread_mutex_unlock(&lock); return 0; }
     if (serial == UINT64_MAX) { free(s); free(r); pthread_mutex_unlock(&lock); return 0; }
@@ -299,7 +301,7 @@ static int public_seed_hot(VRT_CTX, struct vmod_priv *priv) {
     pthread_mutex_lock(&lock);
     p = public_declaration(g->site,g->host,g->scope);
     owner = reuse_scope_find(g->site,g->host,g->scope);
-    if (p && p->public_seed && reuse_scope_ready(owner) && !owner->active_mutations && !owner->fragment_cache_disabled) {
+    if (p && p->public_seed && reuse_scope_ready(owner) && !owner->fragment_cache_disabled) {
         for (publication = p->guest_inputs[guest_input_bucket(g->key,manifest)]; publication; publication = publication->next)
             if (!strcmp(publication->key,g->key) && !strcmp(publication->manifest,manifest) &&
                 publication->deadline > VTIM_real() && publication->public_ticket) {
@@ -337,7 +339,7 @@ static int public_seed_hot(VRT_CTX, struct vmod_priv *priv) {
     snprintf(d->request_id,sizeof(d->request_id),"%" PRIu64,entry->key);
     if (!public_seed_capture(ctx,d)) { free(ticket); return -1; }
     if (!d->public_seed) {
-        /* Registration/BEGIN can change between the metadata lookup and this
+        /* Registration can change between the metadata lookup and this
          * actor capture. Its deliberate decline retains validated legacy ESI;
          * it is not an allocation or upstream failure. */
         free(ticket); priv->priv = NULL; priv->methods = NULL;
