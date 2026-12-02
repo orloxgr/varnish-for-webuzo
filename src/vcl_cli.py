@@ -1,4 +1,4 @@
-"""One native VCLI load, waiting for the compiler rather than a client deadline."""
+"""One native VCLI load with native connection/framing policy and pass-mode wait."""
 import json
 from pathlib import Path
 import re
@@ -22,12 +22,13 @@ def load(address, secret, name, path):
             not path.is_absolute() or '..' in path.parts or
             path.parent.name != 'generations' or path.name != name + '.vcl'):
         raise ValueError('Invalid owned VCL generation')
-    # Pass mode polls indefinitely before a reply starts. -t still bounds reads
-    # once reply bytes arrive. Argv command mode instead times out during CC.
+    # Pass mode polls indefinitely before a reply starts. Native client/server
+    # defaults still govern connection/framing; no addon -t override is added.
+    # Argv command mode instead times out while the compiler is still working.
     # Only this generated load command uses stdin; JSON quotes VCLI strings.
     command = 'vcl.load ' + name + ' ' + json.dumps(str(path), ensure_ascii=False) + '\n'
     result = subprocess.run(['/usr/bin/varnishadm', '-T', address, '-S', str(secret),
-        '-t', '10', '-p'], input=command.encode(), capture_output=True, env=native.ENV)
+        '-p'], input=command.encode(), capture_output=True, env=native.ENV)
     diagnostic = (result.stderr + b'\n' + result.stdout).decode('utf-8', errors='replace')
     if result.returncode:
         raise LoadFailure(diagnostic)

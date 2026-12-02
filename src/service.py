@@ -28,10 +28,27 @@ def installed():return Path('/usr/sbin/varnishd').is_file()
 def running():
     return native.run('systemctl','show','varnish-for-webuzo','--property=ActiveState','--value').strip()=='active'
 
+class CLIUnavailable(RuntimeError):
+    """The native client could not connect; authentication errors are different."""
+
+
 def admin(*args):
     if args and args[0]=='vcl.load':
         return vcl_cli.load('127.0.0.1:6086',ADMIN_SECRET,*args[1:])
-    return native.run('/usr/bin/varnishadm','-T','127.0.0.1:6086','-S',ADMIN_SECRET,'-t','10',*args)
+    try:
+        return native.run('/usr/bin/varnishadm','-T','127.0.0.1:6086','-S',ADMIN_SECRET,*args)
+    except RuntimeError as error:
+        # This is the pinned native client's connection diagnostic. Do not
+        # swallow an actual authentication, protocol or command rejection.
+        if str(error).startswith('Connection failed ('):
+            raise CLIUnavailable(str(error)) from error
+        raise
+
+
+def managed_state():
+    raw=native.run('systemctl','show','varnish-for-webuzo',
+                   '--property=LoadState,ActiveState,SubState,MainPID,Result,ControlGroup,Job')
+    return dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
 
 def current_source():
     """Read an owned content-addressed generation without a CLI source dump.
@@ -53,13 +70,140 @@ def current_source():
         raise RuntimeError('The running VCL source could not be verified; existing policy was left unchanged') from None
 
 def wait():
-    deadline=time.monotonic()+15
-    while time.monotonic()<deadline:
+    """Actual readiness/failure, without an addon elapsed-time cutoff.
+
+    Native CLI connection/framing defaults remain; native I/O is not unlimited.
+    KeyboardInterrupt/cancellation propagates through this one readiness loop.
+    """
+    while True:
+        managed=managed_state()
+        if (managed.get('LoadState')=='not-found' or
+            managed.get('ActiveState') in ('failed','inactive','deactivating')):
+            raise RuntimeError('The owned Varnish service stopped or failed before readiness')
+        pid=managed.get('MainPID','')
+        if managed.get('ActiveState')=='active' and (not pid.isdecimal() or int(pid)<1 or _process(int(pid)) is None):
+            raise RuntimeError('The owned Varnish manager exited before readiness')
         try:
-            if 'running' in admin('status'):return
-        except RuntimeError:pass
+            child=admin('status').strip()
+        except CLIUnavailable:
+            # A starting manager may not have opened its CLI yet. Re-read the
+            # actual service state on this same loop, never an elapsed timer.
+            time.sleep(.1);continue
+        if child=='Child in state running':return
+        if child not in ('Child in state starting','Child in state died, (restarting)'):
+            if child!='Child in state stopped' or managed.get('ActiveState')!='activating':
+                raise RuntimeError('The native Varnish child is not starting or running')
         time.sleep(.1)
-    raise RuntimeError('The Varnish child did not become ready')
+
+
+def _process(pid):
+    proc=Path('/proc')/str(pid)
+    try:
+        first=(proc/'stat').read_text().rsplit(')',1)[1].split()
+        if first[0] in ('Z','X','x'):return None
+        identity=(int(pid),int(first[19]))
+        command=(proc/'cmdline').read_bytes().split(b'\0')
+        second=(proc/'stat').read_text().rsplit(')',1)[1].split()
+        if int(second[19])!=identity[1] or second[0] in ('Z','X','x'):return None
+        return dict(pid=identity[0],start=identity[1],ppid=int(first[1]),command=command)
+    except (FileNotFoundError,ProcessLookupError):return None
+
+
+def owned_processes():
+    """Read this managed instance and its descendants, never scan the host."""
+    managed=managed_state();pid=managed.get('MainPID','')
+    if not pid.isdecimal() or int(pid)<1:
+        raise RuntimeError('The owned Varnish manager has no process identity')
+    manager=_process(int(pid))
+    if manager is None:raise RuntimeError('The owned Varnish manager exited')
+    arguments=manager['command']
+    if (not arguments or Path(arguments[0].decode()).name!='varnishd' or
+        not any(arguments[i]==b'-n' and arguments[i+1]==str(CACHE).encode() for i in range(len(arguments)-1))):
+        raise RuntimeError('The managed process is not the owned Varnish instance')
+    result=[];pending=[manager]
+    while pending:
+        entry=pending.pop();result.append((entry['pid'],entry['start']))
+        children=Path('/proc')/str(entry['pid'])/'task'/str(entry['pid'])/'children'
+        try:values=children.read_text().split()
+        except (FileNotFoundError,ProcessLookupError):continue
+        for value in values:
+            child=_process(int(value))
+            if child is not None and child['ppid']==entry['pid']:pending.append(child)
+    return tuple(result)
+
+
+def assert_optional_unloaded(previous, expected_source, candidates):
+    """Prove serial activation and old-process completion for this instance."""
+    for pid,start in previous:
+        current=_process(pid)
+        if current is not None and current['start']==start:
+            raise RuntimeError('A previous owned Varnish process still retains optional code')
+    active,source=current_source()
+    if source is None or source.rstrip('\n')!=expected_source.rstrip('\n'):
+        raise RuntimeError('The actual active Varnish generation is not the committed serial policy')
+    if any(line.split()[-1] not in ('boot',active) for line in admin('vcl.list').splitlines() if line.split()):
+        raise RuntimeError('An additional loaded VCL retains an unproved module reference')
+    paths={path for build in candidates for path in build['paths']}
+    inodes={(os.major(device),os.minor(device),inode) for build in candidates for device,inode in build['inodes']}
+    for pid,start in owned_processes():
+        for line in (Path('/proc')/str(pid)/'maps').read_text().splitlines():
+            fields=line.split(maxsplit=5)
+            if len(fields)<6:continue
+            path=fields[5].removesuffix(' (deleted)')
+            major,minor=fields[3].split(':');mapped=(int(major,16),int(minor,16),int(fields[4]))
+            # Native cached copies retain the VMOD name, including deleted
+            # mappings. Original-path-only checks cannot establish unloading.
+            if (path in paths or mapped in inodes or
+                re.search(r'(?:^|/)(?:libvmod_|_vmod_)pesi(?:[.\-]|$)',path)):
+                raise RuntimeError('An owned process still maps the optional ESI module')
+        current=_process(pid)
+        if current is None or current['start']!=start:
+            raise RuntimeError('The owned Varnish process changed during the unload check')
+
+
+def assert_inactive():
+    """Observe this quiet owned unit, its cgroup and its cache-instance PID file."""
+    managed=managed_state()
+    if (managed.get('ActiveState') not in ('inactive','failed') and managed.get('LoadState')!='not-found'):
+        raise RuntimeError('The owned Varnish service is active or transitioning, not inactive')
+    if managed.get('MainPID','0') not in ('','0') or (managed.get('Job') or '0').split()[0]!='0':
+        raise RuntimeError('The owned Varnish service still has a process or pending job')
+    group=managed.get('ControlGroup') or '/system.slice/varnish-for-webuzo.service'
+    if not group.startswith('/') or '..' in Path(group).parts:
+        raise ValueError('Invalid owned Varnish cgroup')
+    # Inspect only the native owner's group, including any owned subgroups.
+    cgroup=Path('/sys/fs/cgroup')/group.lstrip('/')
+    if cgroup.exists():
+        files=list(cgroup.rglob('cgroup.procs'))
+        if not files:raise RuntimeError('The owned cgroup process state could not be established')
+        if any(_process(int(pid)) is not None for path in files for pid in path.read_text().split()):
+            raise RuntimeError('The owned Varnish cgroup still contains live processes')
+    if CACHE.exists() or CACHE.is_symlink():
+        info=CACHE.lstat();account=pwd.getpwnam(DAEMON)
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=account.pw_uid or
+            info.st_gid!=account.pw_gid or stat.S_IMODE(info.st_mode)!=0o700):
+            raise ValueError('The owned cache-instance directory changed')
+        pidfile=CACHE/'_.pid'
+        if pidfile.exists() or pidfile.is_symlink():
+            info=pidfile.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0,account.pw_uid) or info.st_mode&0o022:
+                raise ValueError('The owned cache-instance PID file changed')
+            value=pidfile.read_text().strip()
+            if not value.isdecimal():raise ValueError('Invalid owned cache-instance PID')
+            process=_process(int(value))
+            if process is not None:
+                args=process['command']
+                if any(args[i]==b'-n' and args[i+1]==str(CACHE).encode() for i in range(len(args)-1)):
+                    raise RuntimeError('The owned cache-instance process is still alive')
+
+
+def assert_optional_inactive(expected_source, candidates):
+    assert_inactive()
+    if ACTIVE.exists() or ACTIVE.is_symlink():
+        source=native.read(ACTIVE).decode()
+        if (expected_source is None or source.rstrip('\n')!=expected_source.rstrip('\n') or
+            re.search(r'^\s*import\s+pesi\b',source,re.M)):
+            raise RuntimeError('An unproved optional ESI startup reference remains')
 
 def memory_mb(value):
     if type(value) is not int or value < 1:raise ValueError('Cache size must be a positive number of MiB')

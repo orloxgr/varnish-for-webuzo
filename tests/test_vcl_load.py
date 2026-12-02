@@ -37,7 +37,7 @@ class NativeFrames(unittest.TestCase):
         with self.run_reply(frame(200,body)) as run:
             self.assertEqual(vcl_cli.load('127.0.0.1:9','/owned.secret',NAME,PATH),body.decode())
         args,kwargs=run.call_args
-        self.assertEqual(args[0],['/usr/bin/varnishadm','-T','127.0.0.1:9','-S','/owned.secret','-t','10','-p'])
+        self.assertEqual(args[0],['/usr/bin/varnishadm','-T','127.0.0.1:9','-S','/owned.secret','-p'])
         self.assertEqual(kwargs['input'],('vcl.load '+NAME+' '+json.dumps(str(PATH),ensure_ascii=False)+'\n').encode())
         self.assertNotIn('timeout',kwargs)
 

@@ -14,28 +14,47 @@ def prepare_parallel_policy():
     Installation/apply/restore owners may already hold the same operation lock;
     do not wait on them or rewrite their in-flight program from a prestart hook.
     """
-    import re
     import state
     import engine
     import service
     import cache_size
-    import policy
-    import parallel_esi_state
     if not state.ROOT.exists() or not service.ACTIVE.exists():return False
     with state.locked(blocking=False) as acquired:
         if not acquired:return False
         if engine.JOURNAL.exists() or cache_size.journal_path().exists():return False
-        config=state.read(engine.SETTINGS,{})
-        if not config.get('installed'):return False
-        state.trusted(service.ACTIVE)
-        active=service.ACTIVE.read_text()
+        return prepare_parallel_policy_locked()
+
+
+def prepare_parallel_policy_locked(*, retiring=False):
+    """Use committed state under the caller's existing lock, without starting it."""
+    import re
+    import state
+    import engine
+    import service
+    import policy
+    import parallel_esi_state
+    if not service.ACTIVE.exists() and not service.ACTIVE.is_symlink():return False
+    config=state.read(engine.SETTINGS,{})
+    if not retiring and not config.get('installed'):return False
+    state.trusted(service.ACTIVE);active=service.ACTIVE.read_text()
+    if retiring:
+        if not all(key in config for key in ('sites','gateway','origin')):
+            raise RuntimeError('The startup policy has no committed settings to prove serial retirement')
+        if any(site.get('parallel_esi',False) for site in config['sites'].values()):
+            raise ValueError('Commit serial delivery for every owned site before optional retirement')
+        # Presence/verification remain factual even if later cleanup refuses or
+        # only partly completes. Read-only resolution never reconstructs a
+        # missing optional payload merely to delete it.
+        context=parallel_esi_state.candidate(config['sites'],config,publish=False)
+        source=policy.render(config['sites'],config['gateway'],config['origin'],config,parallel=context)
+    else:
         pointer=state.ROOT/'parallel-esi/current.json'
         if not pointer.exists() and not pointer.is_symlink() and not re.search(r'^\s*import\s+pesi\b',active,re.M):return False
         context=parallel_esi_state.candidate(config.get('sites',{}),config,publish=True)
         source=policy.render(config['sites'],config['gateway'],config['origin'],config,parallel=context)
-        if source.rstrip('\n')==active.rstrip('\n'):return False
-        service.write_vcl(service.ACTIVE,source)
-        return True
+    if source.rstrip('\n')==active.rstrip('\n'):return False
+    service.write_vcl(service.ACTIVE,source)
+    return True
 
 
 if __name__=='__main__':

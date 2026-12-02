@@ -97,8 +97,20 @@ def remove():
         if native_read_tmp()!=CONTENT:raise ValueError('The owned tmpfiles entry changed')
         TMP.unlink()
 
+def remove_parallel_esi():
+    """Root maintenance of the optional module; keep the base adapter intact."""
+    import engine
+    if not state.ROOT.exists():state.mkdir(state.ROOT)
+    with state.locked():
+        return engine.retire_parallel_esi()
+
+
 if __name__=='__main__':
     try:
-        if os.geteuid()!=0 or len(sys.argv)!=2 or sys.argv[1] not in ('install','remove'):raise ValueError('Invalid lifecycle action')
-        (install if sys.argv[1]=='install' else remove)();print(json.dumps(dict(ok=True)))
+        if os.geteuid()!=0 or len(sys.argv)!=2 or sys.argv[1] not in ('install','remove','remove-parallel-esi'):raise ValueError('Invalid lifecycle action')
+        if sys.argv[1]=='remove-parallel-esi':
+            report=remove_parallel_esi();print(json.dumps(dict(ok=report['complete'],**report)))
+            if not report['complete']:raise SystemExit(1)
+        else:
+            (install if sys.argv[1]=='install' else remove)();print(json.dumps(dict(ok=True)))
     except Exception as error:print(json.dumps(dict(ok=False,error=str(error))));raise SystemExit(1)

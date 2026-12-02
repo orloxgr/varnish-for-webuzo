@@ -147,14 +147,14 @@ def recover():
     if journal:
         restore(journal);JOURNAL.unlink()
 
-def apply(previous,next_config,cookie_force_sites=()):
+def apply(previous,next_config,cookie_force_sites=(),*,publish_parallel=True):
     next_config['cookie_defaults_version']=cookie_views.default_version()
     next_config['cookie_defaults_digest']=cookie_views.default_digest()
     next_config['cookie_defaults_profile_digests']=cookie_defaults.profile_digests()
     if next_config.get('installed'):next_config['proxy_timeouts']=native.proxy_timeouts()
     changes=[change for change in plans(previous,next_config) if change['before']!=change['after']]
     bridge=origin_bridge.plan(changes,previous,next_config)
-    parallel=parallel_esi_state.candidate(next_config['sites'],next_config,publish=True)
+    parallel=parallel_esi_state.candidate(next_config['sites'],next_config,publish=publish_parallel)
     content=policy.render(next_config['sites'],next_config['gateway'],next_config['origin'],next_config,parallel=parallel)
     runtime_before=service.current_source()[1] if previous.get('installed') else None
     native_changed=runtime_before is None or content.rstrip('\n')!=runtime_before.rstrip('\n')
@@ -398,6 +398,68 @@ def cookie_policy_action(request):
 def remove():
     with state.locked():
         recover();remove_setup(settings())
+
+def retire_parallel_esi():
+    """Existing root lifecycle caller holds ONE operation lock for this action."""
+    import parallel_esi_storage
+    import prepare_cookie_module
+    managed=service.managed_state()
+    if managed.get('ActiveState')=='activating':
+        service.wait();managed=service.managed_state()
+    live=managed.get('ActiveState')=='active'
+    pending=any(path.exists() or path.is_symlink() for path in (JOURNAL,cache_size.journal_path()))
+    if pending and not live:
+        # Recovery may restart the service. Never do that to an intentionally
+        # inactive base as a side effect of optional-module removal.
+        raise RuntimeError('A pending Varnish transaction needs normal recovery before optional retirement')
+    if live:
+        recover()
+        managed=service.managed_state();live=managed.get('ActiveState')=='active'
+    previous=settings();config=copy.deepcopy(previous)
+    for site in config.get('sites',{}).values():site['parallel_esi']=False
+    if service.UNIT.exists() or service.UNIT.is_symlink():
+        if native.read(service.UNIT).decode()!=service.unit(config.get('memory_mb',256)):
+            raise ValueError('The owned Varnish unit changed; optional files were retained')
+    if live:
+        if not config.get('installed'):
+            raise RuntimeError('An active cache instance has no committed owned installation')
+        old_processes=service.owned_processes()
+        apply(previous,config,publish_parallel=False)
+    else:
+        service.assert_inactive()
+        if config!=previous:state.save(SETTINGS,config)
+    # The same committed-policy owner is used at prestart. Its locked helper
+    # never starts a stopped service and does not recreate missing optional code.
+    prepare_cookie_module.prepare_parallel_policy_locked(retiring=True)
+    expected=native.read(service.ACTIVE).decode() if service.ACTIVE.exists() else None
+    if live:
+        if expected is None:
+            raise RuntimeError('The committed serial startup policy is missing')
+        service.restart(config.get('memory_mb',256))
+        _,generation=service.load(expected);service.admin('vcl.use',generation);service.prune()
+        def assert_unloaded(candidates):
+            service.assert_optional_unloaded(old_processes,expected,candidates)
+    else:
+        def assert_unloaded(candidates):
+            service.assert_optional_inactive(expected,candidates)
+    report=parallel_esi_storage.retire(state.ROOT,routing.CONFIG/'parallel-esi',
+                                      trusted=state.trusted,assert_unloaded=assert_unloaded)
+    try:
+        # Re-read the same committed owner after complete OR partial cleanup.
+        # A revoked pointer changes metadata even when later unlinks failed.
+        prepare_cookie_module.prepare_parallel_policy_locked(retiring=True)
+        if live:
+            final=native.read(service.ACTIVE).decode()
+            if final.rstrip('\n')!=expected.rstrip('\n'):
+                _,generation=service.load(final);service.admin('vcl.use',generation);service.prune()
+            observed=service.current_source()[1]
+            if observed is None or observed.rstrip('\n')!=final.rstrip('\n'):
+                raise RuntimeError('The final serial metadata generation could not be verified')
+    except Exception as error:
+        report['complete']=False
+        report['finalization_error']=str(error)
+    return report
+
 
 def remove_setup(previous):
     if previous.get('installed'):
