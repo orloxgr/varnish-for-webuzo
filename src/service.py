@@ -202,8 +202,16 @@ def assert_optional_unloaded(expected_source, candidates, size, previous_sources
                     # A basename is only a reason to investigate, never proof
                     # that a foreign/deleted cached module is ours to unload.
                     try:
-                        if fields[5].endswith(' (deleted)'):raise ValueError('deleted backing file')
-                        descriptor=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                        if fields[5].endswith(' (deleted)'):
+                            # The native cache unlinks a copied VMOD while its
+                            # bytes remain mapped. Read that exact kernel map,
+                            # never infer ownership from its name or old source.
+                            if not re.fullmatch(r'[0-9a-f]+-[0-9a-f]+',fields[0]):
+                                raise ValueError('invalid native mapped range')
+                            backing=Path('/proc')/str(pid)/'map_files'/fields[0]
+                            descriptor=os.open(backing,os.O_RDONLY|os.O_NONBLOCK)
+                        else:
+                            descriptor=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
                         with os.fdopen(descriptor,'rb') as stream:
                             before=os.fstat(stream.fileno())
                             identity=(os.major(before.st_dev),os.minor(before.st_dev),before.st_ino)
