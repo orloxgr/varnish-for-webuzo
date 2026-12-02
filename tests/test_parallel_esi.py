@@ -76,9 +76,9 @@ def candidate(respond, parallel, after_response=None, cancel=None, evidence=None
                 # Its ordinary authenticated capability response remains false.
                 module = os.environ['SCP_TEST_PESI_MODULE']
                 source = source.replace('import std;', 'import pesi from '+json.dumps(module)+';\nimport std;', 1)
-                marker = ' call scp_selection_context;'
+                marker = ' if (req.http.X-WV-Profile == "ultracache") { cookie_handoff.request_storage_managed(); }'
                 assert source.count(marker) == 1
-                source = source.replace(marker, ' cookie_handoff.parallel_esi_select(true);\n'+marker, 1)
+                source = source.replace(marker, marker+'\n cookie_handoff.parallel_esi_select(true);', 1)
                 marker = '\n}\nsub scp_private_document_diagnostics {'
                 assert source.count(marker) == 1
                 source = source.replace(marker, '\n if (cookie_handoff.parallel_esi()) { pesi.activate(); }'+marker, 1)
