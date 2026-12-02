@@ -132,33 +132,65 @@ def owned_processes():
     return tuple(result)
 
 
-def assert_optional_unloaded(previous, expected_source, candidates):
-    """Prove serial activation and old-process completion for this instance."""
+def owned_vcl_sources(previous=None):
+    """Prove actual loaded generations before the normal prune can discard them."""
+    result={}
+    for line in admin('vcl.list').splitlines():
+        if not line.split():continue
+        name=line.split()[-1]
+        if name=='boot':continue  # The exact owned unit starts its boot policy.
+        match=re.fullmatch(r'wvw_([0-9a-f]{64})_[0-9a-f]{32}',name)
+        if not match:
+            raise RuntimeError('An additional foreign VCL was retained; optional retirement cannot discard it')
+        path=routing.CONFIG/'generations'/(name+'.vcl')
+        if not path.exists() and not path.is_symlink() and previous is not None and name in previous:
+            # Native discard can leave a busy generation listed after normal
+            # prune removes its source. Use only our actual pre-apply proof.
+            source=previous[name]
+        else:source=native.read(path).decode()
+        if hashlib.sha256(source.encode()).hexdigest()!=match[1]:
+            raise RuntimeError('An additional loaded VCL has no verified owned source')
+        result[name]=source
+    return result
+
+
+def assert_optional_unloaded(expected_source, candidates, size, previous_sources):
+    """Restart only for observed owned references; preserve a quiet warm cache."""
+    if re.search(r'^\s*import\s+pesi\b',expected_source,re.M):
+        raise RuntimeError('The committed retirement policy still imports optional ESI')
+    paths={path for build in candidates for path in build['paths']}
+    inodes={(os.major(device),os.minor(device),inode) for build in candidates for device,inode in build['inodes']}
+    def observe():
+        active,source=current_source()
+        if source is None or source.rstrip('\n')!=expected_source.rstrip('\n'):
+            raise RuntimeError('The actual active Varnish generation is not the committed serial policy')
+        retained=any(re.search(r'^\s*import\s+pesi\b',saved,re.M)
+                     for name,saved in owned_vcl_sources(previous_sources).items() if name!=active)
+        processes=owned_processes()
+        for pid,start in processes:
+            for line in (Path('/proc')/str(pid)/'maps').read_text().splitlines():
+                fields=line.split(maxsplit=5)
+                if len(fields)<6:continue
+                path=fields[5].removesuffix(' (deleted)')
+                major,minor=fields[3].split(':');mapped=(int(major,16),int(minor,16),int(fields[4]))
+                # Native cached copies retain the VMOD name, including deleted
+                # mappings. Original-path-only checks cannot establish unloading.
+                if (path in paths or mapped in inodes or
+                    re.search(r'(?:^|/)(?:libvmod_|_vmod_)pesi(?:[.\-]|$)',path)):
+                    retained=True
+            current=_process(pid)
+            if current is None or current['start']!=start:
+                raise RuntimeError('The owned Varnish process changed during the unload check')
+        return processes,retained
+    previous,retained=observe()
+    if not retained:return
+    restart(size)
+    _,generation=load(expected_source);admin('vcl.use',generation);prune()
     for pid,start in previous:
         current=_process(pid)
         if current is not None and current['start']==start:
             raise RuntimeError('A previous owned Varnish process still retains optional code')
-    active,source=current_source()
-    if source is None or source.rstrip('\n')!=expected_source.rstrip('\n'):
-        raise RuntimeError('The actual active Varnish generation is not the committed serial policy')
-    if any(line.split()[-1] not in ('boot',active) for line in admin('vcl.list').splitlines() if line.split()):
-        raise RuntimeError('An additional loaded VCL retains an unproved module reference')
-    paths={path for build in candidates for path in build['paths']}
-    inodes={(os.major(device),os.minor(device),inode) for build in candidates for device,inode in build['inodes']}
-    for pid,start in owned_processes():
-        for line in (Path('/proc')/str(pid)/'maps').read_text().splitlines():
-            fields=line.split(maxsplit=5)
-            if len(fields)<6:continue
-            path=fields[5].removesuffix(' (deleted)')
-            major,minor=fields[3].split(':');mapped=(int(major,16),int(minor,16),int(fields[4]))
-            # Native cached copies retain the VMOD name, including deleted
-            # mappings. Original-path-only checks cannot establish unloading.
-            if (path in paths or mapped in inodes or
-                re.search(r'(?:^|/)(?:libvmod_|_vmod_)pesi(?:[.\-]|$)',path)):
-                raise RuntimeError('An owned process still maps the optional ESI module')
-        current=_process(pid)
-        if current is None or current['start']!=start:
-            raise RuntimeError('The owned Varnish process changed during the unload check')
+    if observe()[1]:raise RuntimeError('An owned Varnish reference still retains optional ESI after restart')
 
 
 def assert_inactive():

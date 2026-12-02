@@ -413,6 +413,9 @@ def retire_parallel_esi():
         # inactive base as a side effect of optional-module removal.
         raise RuntimeError('A pending Varnish transaction needs normal recovery before optional retirement')
     if live:
+        # Recovery also uses normal prune. Prove its scope before it can act.
+        service.owned_processes()
+        previous_sources=service.owned_vcl_sources()
         recover()
         managed=service.managed_state();live=managed.get('ActiveState')=='active'
     previous=settings();config=copy.deepcopy(previous)
@@ -423,7 +426,8 @@ def retire_parallel_esi():
     if live:
         if not config.get('installed'):
             raise RuntimeError('An active cache instance has no committed owned installation')
-        old_processes=service.owned_processes()
+        # Refuse foreign/unproved loaded VCLs before normal apply can prune.
+        previous_sources.update(service.owned_vcl_sources(previous_sources))
         apply(previous,config,publish_parallel=False)
     else:
         service.assert_inactive()
@@ -435,10 +439,12 @@ def retire_parallel_esi():
     if live:
         if expected is None:
             raise RuntimeError('The committed serial startup policy is missing')
-        service.restart(config.get('memory_mb',256))
-        _,generation=service.load(expected);service.admin('vcl.use',generation);service.prune()
+        observed=service.current_source()[1]
+        if observed is None or observed.rstrip('\n')!=expected.rstrip('\n'):
+            _,generation=service.load(expected);service.admin('vcl.use',generation)
+        service.prune()
         def assert_unloaded(candidates):
-            service.assert_optional_unloaded(old_processes,expected,candidates)
+            service.assert_optional_unloaded(expected,candidates,config.get('memory_mb',256),previous_sources)
     else:
         def assert_unloaded(candidates):
             service.assert_optional_inactive(expected,candidates)
