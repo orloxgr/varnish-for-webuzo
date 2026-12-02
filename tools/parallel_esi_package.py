@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT/'shared'))
 import parallel_esi as authority
 
 VERSION = 1
+PACKAGE_VERSION = 2
 KIND = 'private-lab-exact-parallel-esi'
 HEX = re.compile('[0-9a-f]{64}')
 COMMIT = re.compile('[0-9a-f]{40}')
@@ -38,6 +39,9 @@ PAYLOAD = frozenset((
     'licenses/addon-GPL.txt', 'licenses/pesi-BSD.txt',
     'receipts/cookie-build.json', 'receipts/pesi-build.json',
     'receipts/qualification.json', 'source-attribution.json',
+    'patches/serial-error-parity-v1/patch.json',
+    'patches/serial-error-parity-v1/pesi.h',
+    'patches/serial-error-parity-v1/vdp_pesi.c',
 ))
 PRIVATE_PATH = re.compile(r'(?i)(?:/(?:home|root|Users)/|(?<![A-Za-z0-9])[A-Z]:[\\/]|-----BEGIN .*PRIVATE KEY-----)')
 
@@ -126,10 +130,11 @@ def receipts(cookie, pesi):
         raise PackageError('Unsupported build receipt schema')
     inputs = pesi['inputs']
     keys(inputs, ('schemaVersion','sources','pesiRevision','runtime','recipe','portabilityPatch',
-                 'builderSha256','dependencyClosure','vmodIdentity','buildTools','buildEnvironment','compiler'))
+                 'modulePatch','builderSha256','dependencyClosure','vmodIdentity','buildTools','buildEnvironment','compiler'))
     if (type(inputs['schemaVersion']) is not int or inputs['schemaVersion'] != VERSION or
         inputs['sources'] != authority.SOURCES or inputs['pesiRevision'] != authority.PESI_REVISION or
         inputs['recipe'] != authority.RECIPE or inputs['portabilityPatch'] != authority.CONFIGURE_PATCHED_SHA or
+        inputs['modulePatch'] != authority.module_patch() or
         inputs['vmodIdentity'] != 'module-description-build-identity-v1' or
         pesi['buildIdentity'] != authority.identity(inputs)):
         raise PackageError('The existing build identity or source pins do not match')
@@ -157,18 +162,29 @@ def elf(raw, abi):
         raise PackageError('Expected the existing x86-64 ELF shared module with its exact ABI')
 
 
+def patch_payload():
+    """Preserve reviewed module modifications separately from upstream sources."""
+    authority.module_patch()
+    root = ROOT/'shared'/authority.MODULE_PATCH_ROOT
+    return {'patches/'+authority.MODULE_PATCH_ID+'/'+name:(root/name).read_bytes()
+            for name in ('patch.json',*authority.MODULE_PATCH_FILES.values())}
+
+
 def payload_valid(payload):
     if set(payload) != PAYLOAD: raise PackageError('Unexpected package payload')
     cookie, pesi, witness, source = (parse(payload[name]) for name in (
         'receipts/cookie-build.json','receipts/pesi-build.json','receipts/qualification.json','source-attribution.json'))
     runtime = receipts(cookie, pesi); qualification(witness)
-    keys(source, ('schemaVersion','addon','sourceCommit','engine','pesi','licenses'))
-    if (type(source['schemaVersion']) is not int or source['schemaVersion'] != VERSION or
+    keys(source, ('schemaVersion','addon','sourceCommit','engine','pesi','modulePatch','licenses'))
+    if (type(source['schemaVersion']) is not int or source['schemaVersion'] != PACKAGE_VERSION or
         source['addon'] not in ('hestia','webuzo') or not isinstance(source['sourceCommit'],str) or
         not COMMIT.fullmatch(source['sourceCommit']) or source['engine'] != authority.SOURCES['engine'] or
         source['pesi'] != dict(authority.SOURCES['pesi'],revision=authority.PESI_REVISION) or
+        source['modulePatch'] != pesi['inputs']['modulePatch'] or
         source['licenses'] != {'cookie_handoff':'GPL-3.0-or-later','pesi':'BSD-2-Clause'}):
         raise PackageError('Invalid source attribution')
+    if any(payload[name] != raw for name,raw in patch_payload().items()):
+        raise PackageError('The package module patch differs from its reviewed provenance')
     for name in ('receipts/cookie-build.json','receipts/pesi-build.json','receipts/qualification.json','source-attribution.json'):
         if payload[name] != canonical(parse(payload[name])): raise PackageError('Noncanonical JSON payload')
     for key, name, expected in (
@@ -231,16 +247,19 @@ def create(artifact_archive, *, archive_sha256, build_member, build_pointer,
             'receipts/cookie-build.json': canonical(cookie),
             'receipts/pesi-build.json': canonical(pesi),
             'receipts/qualification.json': canonical(witness),
-            'source-attribution.json': canonical(dict(schemaVersion=VERSION,addon=addon,sourceCommit=source_commit,
+            'source-attribution.json': canonical(dict(schemaVersion=PACKAGE_VERSION,addon=addon,sourceCommit=source_commit,
                 engine=authority.SOURCES['engine'],pesi=dict(authority.SOURCES['pesi'],revision=authority.PESI_REVISION),
+                modulePatch=authority.module_patch(),
                 licenses={'cookie_handoff':'GPL-3.0-or-later','pesi':'BSD-2-Clause'})),
+            **patch_payload(),
         }
     payload_valid(payload)
-    manifest = dict(schemaVersion=VERSION,kind=KIND,runtimePermissionGranted=False,publicRelease=False,
+    manifest = dict(schemaVersion=PACKAGE_VERSION,kind=KIND,runtimePermissionGranted=False,publicRelease=False,
         inputArchiveSha256=archive_sha256,sourceCommit=source_commit,addon=addon,
         platform={'class':'ELF64','machine':'x86_64','abi':pesi['inputs']['runtime']['abi']},
         cookieModuleSha256=cookie['library'],pesiModuleSha256=pesi['moduleSha256'],
         pesiBuildIdentity=pesi['buildIdentity'],qualificationFingerprint=witness['fingerprint'],
+        pesiModulePatchIdentity=pesi['inputs']['modulePatch']['identity'],
         qualificationIdentity=witness['identity'],
         containsEmbeddedBuildPaths=any(PRIVATE_PATH.search(blob.decode('latin1')) for name,blob in payload.items() if name.startswith('lib/')),
         files={name:{'sha256':sha(blob),'size':len(blob)} for name,blob in sorted(payload.items())})
@@ -272,8 +291,8 @@ def verify(raw, *, expected_sha256):
     manifest_raw = payload.pop('manifest.json'); manifest = parse(manifest_raw)
     keys(manifest, ('schemaVersion','kind','runtimePermissionGranted','publicRelease','inputArchiveSha256',
         'sourceCommit','addon','platform','cookieModuleSha256','pesiModuleSha256','pesiBuildIdentity',
-        'qualificationFingerprint','qualificationIdentity','containsEmbeddedBuildPaths','files','packageIdentity'))
-    if (type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != VERSION or
+        'pesiModulePatchIdentity','qualificationFingerprint','qualificationIdentity','containsEmbeddedBuildPaths','files','packageIdentity'))
+    if (type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != PACKAGE_VERSION or
         manifest['kind'] != KIND or manifest['runtimePermissionGranted'] is not False or
         manifest['publicRelease'] is not False or type(manifest['containsEmbeddedBuildPaths']) is not bool):
         raise PackageError('This is not a private non-activating package')
@@ -285,6 +304,7 @@ def verify(raw, *, expected_sha256):
     cookie,pesi,witness,source = payload_valid(payload)
     expected = dict(sourceCommit=source['sourceCommit'],addon=source['addon'],cookieModuleSha256=cookie['library'],
         pesiModuleSha256=pesi['moduleSha256'],pesiBuildIdentity=pesi['buildIdentity'],
+        pesiModulePatchIdentity=pesi['inputs']['modulePatch']['identity'],
         qualificationFingerprint=witness['fingerprint'],qualificationIdentity=witness['identity'],
         platform={'class':'ELF64','machine':'x86_64','abi':pesi['inputs']['runtime']['abi']},
         containsEmbeddedBuildPaths=any(PRIVATE_PATH.search(blob.decode('latin1')) for name,blob in payload.items() if name.startswith('lib/')))

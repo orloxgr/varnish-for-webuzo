@@ -59,10 +59,27 @@ build paths in its debug data. Its bytes are deliberately preserved: stripping
 would create a different binary. The resulting package must remain private and
 must not be attached to a public release or committed to Git.
 
+## Patched-module provenance
+
+Package schema 2 requires the new build recipe and its exact `modulePatch`
+receipt. It includes the reviewed manifest and both replacement source files,
+preserving their BSD notices. Source attribution distinguishes the original
+upstream archives from this optional-module patch. A new build and actual native
+evidence are required; packaging cannot upgrade an earlier binary or witness.
+
+Earlier schema 1 packages stay byte-for-byte unchanged and can be verified with
+their retained schema 1 packager and matching shared authority and metadata,
+available together in the immutable source export. An old script alone is not
+its complete verification context. The current tool does not rewrite or
+reinterpret them as corrected builds. This format change does not change the
+runtime capability, build-receipt or qualification schema versions.
+
 ## Recorded offline checks
 
-Two checks ran against the actual retained qualified artifacts: an exact-byte,
+Before the module patch, two checks ran against the retained qualified artifacts: an exact-byte,
 deterministic roundtrip and malformed payload/receipt/path rejection. Both passed.
 The checks also confirmed that packaging left the frozen runtime source files
-unchanged. Without explicit private inputs these tests skip; a skip is not
+unchanged. The schema 2 roundtrip awaits an actual newly built and qualified
+patched artifact; it has not been claimed from the earlier schema 1 inputs.
+Without explicit private inputs these tests skip; a skip is not
 qualification evidence. No VM, compiler or native runtime was invoked for them.

@@ -19,7 +19,11 @@ ENGINE_REVISION = 'ffd36e9db9a1ec2bf6637deda180a87d40a13d0f'
 PESI_REVISION = '5125576556da4cb2f9a0be68bafdd003a877aecc'
 CONFIGURE_ORIGINAL_SHA = 'c3fe2dcd86ecfe5ec92924fa73a0d9da1ed1260be0d6445ee6b1e42db08cdb52'
 CONFIGURE_PATCHED_SHA = '2e36574b3587f58688bf823a94ecb2190e0281913d447d003c3d2ff4eef48858'
-RECIPE = 'varnish-9.1-generated-headers-offline-v1'
+RECIPE = 'varnish-9.1-generated-headers-serial-error-parity-v2'
+MODULE_PATCH_ROOT = 'native/pesi-patches/serial-error-parity-v1'
+MODULE_PATCH_ID = 'serial-error-parity-v1'
+MODULE_PATCH_SHA = 'c4d07e49f3956a3efd120bb22858d0ac0f95b0718d514f4693b52c79b633f053'
+MODULE_PATCH_FILES = {'src/pesi.h': 'pesi.h', 'src/vdp_pesi.c': 'vdp_pesi.c'}
 COUNTER_INPUT_SHA = 'c958384b6cc3ee12b4a9d6375615bbe0beaa0932799d8205ae664a758cba0b5b'
 COUNTER_TOOL_SHA = 'a3cb3172158eda97ddff28fa1074d92f20b5b464085e238b2defde4e1a63fffa'
 COUNTER_HEADER_SHA = '1e875f4479e5cc10820686bbfc00277590a5ed05a1850cc5fe593b52d5753158'
@@ -49,8 +53,72 @@ def identity(value):
 
 def source_identity():
     root = Path(__file__).parent
-    return {name:digest((root/name).read_bytes().replace(b'\r\n', b'\n'))
-            for name in ('parallel_esi.py', 'parallel_esi_vcl.py') if (root/name).is_file()}
+    result = {name:digest((root/name).read_bytes().replace(b'\r\n', b'\n'))
+              for name in ('parallel_esi.py', 'parallel_esi_vcl.py') if (root/name).is_file()}
+    patch, assets = _module_patch_assets()
+    result[MODULE_PATCH_ROOT+'/patch.json'] = patch['manifestSha256']
+    result.update({MODULE_PATCH_ROOT+'/'+name:digest(raw) for name,raw in assets.items()})
+    return result
+
+
+def _module_patch_assets():
+    """Verify the one bundled optional-module patch, without changing sources."""
+    root = Path(__file__).parent/MODULE_PATCH_ROOT
+    paths = [root/'patch.json', *(root/name for name in MODULE_PATCH_FILES.values())]
+    if root.is_symlink() or any(path.is_symlink() or not path.is_file() for path in paths):
+        raise ValueError('The pinned optional-module patch is missing or linked')
+    raw = paths[0].read_bytes()
+    if digest(raw) != MODULE_PATCH_SHA:
+        raise ValueError('The pinned optional-module patch manifest changed')
+    manifest = json.loads(raw)
+    if (not isinstance(manifest, dict) or
+        set(manifest) != {'schemaVersion','targetRevision','patchId','license','upstream','files'} or
+        type(manifest['schemaVersion']) is not int or manifest['schemaVersion'] != VERSION or
+        manifest['targetRevision'] != PESI_REVISION or manifest['patchId'] != MODULE_PATCH_ID or
+        manifest['license'] != 'BSD-2-Clause' or
+        manifest['upstream'] != 'https://gitlab.com/uplex/varnish/libvdp-pesi' or
+        raw != (json.dumps(manifest,sort_keys=True,separators=(',', ':'),ensure_ascii=True)+'\n').encode() or
+        not isinstance(manifest['files'], dict) or set(manifest['files']) != set(MODULE_PATCH_FILES)):
+        raise ValueError('Invalid pinned optional-module patch schema')
+    assets = {}
+    for source, name in MODULE_PATCH_FILES.items():
+        row = manifest['files'][source]
+        if (not isinstance(row, dict) or set(row) != {'asset','originalSha256','patchedSha256'} or
+            row['asset'] != name or any(not isinstance(row[key], str) or not HEX.fullmatch(row[key])
+                                      for key in ('originalSha256','patchedSha256'))):
+            raise ValueError('Invalid pinned optional-module patch file')
+        payload = (root/name).read_bytes()
+        if digest(payload) != row['patchedSha256']:
+            raise ValueError('A pinned optional-module replacement changed')
+        assets[name] = payload
+    return dict(manifest=manifest,manifestSha256=MODULE_PATCH_SHA,identity=identity(manifest)), assets
+
+
+def module_patch():
+    """Public provenance of the exact bundled optional-module source patch."""
+    return _module_patch_assets()[0]
+
+
+def _apply_module_patch(directory, expected):
+    """Verify every original and replacement before writing either module file."""
+    patch, assets = _module_patch_assets()
+    if patch != expected:
+        raise ValueError('Optional-module patch identity changed before its build')
+    writes = []
+    directory = Path(directory)
+    for source, name in MODULE_PATCH_FILES.items():
+        path = directory/source
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('A pinned optional-module source is missing or linked')
+        row = patch['manifest']['files'][source]
+        current = digest(path.read_bytes())
+        if current == row['patchedSha256']:
+            continue
+        if current != row['originalSha256']:
+            raise ValueError('A pinned optional-module source differs from its original')
+        writes.append((path,assets[name]))
+    for path, raw in writes:
+        path.write_bytes(raw)
 
 
 def _evidence_valid(evidence):
@@ -160,7 +228,7 @@ def inspect(state_root, *, trusted, runtime=None):
             raise ValueError('Parallel ESI build identity changed')
         if (content.get('sources') != SOURCES or content.get('pesiRevision') != PESI_REVISION or
             content.get('portabilityPatch') != CONFIGURE_PATCHED_SHA or
-            content.get('recipe') != RECIPE):
+            content.get('recipe') != RECIPE or content.get('modulePatch') != module_patch()):
             raise ValueError('Parallel ESI source pins changed')
         runtime = runtime_identity() if runtime is None else runtime
         if content.get('runtime') != runtime:
@@ -266,6 +334,7 @@ def build(cache_root, state_root, *, trusted, build_env=None):
         if digest(archive.read_bytes()) != source['sha256']:
             raise ValueError('Cached parallel ESI source differs from its pinned digest')
     runtime = runtime_identity()
+    patch = module_patch()
     env = dict(os.environ, LC_ALL='C', SOURCE_DATE_EPOCH='0')
     if build_env is not None:
         env.update(build_env)
@@ -281,6 +350,7 @@ def build(cache_root, state_root, *, trusted, build_env=None):
     inputs = dict(schemaVersion=VERSION, sources=SOURCES, pesiRevision=PESI_REVISION,
                   runtime=runtime, recipe=RECIPE,
                   portabilityPatch=CONFIGURE_PATCHED_SHA,
+                  modulePatch=patch,
                   builderSha256=source_identity()['parallel_esi.py'],
                   dependencyClosure=dependency_closure,
                   vmodIdentity='module-description-build-identity-v1',
@@ -305,6 +375,7 @@ def build(cache_root, state_root, *, trusted, build_env=None):
         work = Path(temporary)
         engine = _extract(cache_root/SOURCES['engine']['name'], work)
         module = _extract(cache_root/SOURCES['pesi']['name'], work)
+        _apply_module_patch(module, patch)
         if digest((engine/'varnish.m4').read_bytes()) != runtime['sdkMacro']:
             raise ValueError('The installed Varnish build macros differ from the pinned source')
         # Portability edits are confined to the pinned optional module. Engine

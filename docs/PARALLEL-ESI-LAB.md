@@ -1,6 +1,8 @@
 # Parallel ESI lab handoff
 
-Status on 2026-12-02: **BLOCKED. The Webuzo runtime scenarios are UNEXECUTED.**
+Status on 2026-12-02: **Webuzo runtime scenarios are UNEXECUTED.**
+Guest access has recovered; builds await the corrected shared optional module
+and its new actual Hestia qualification.
 
 This is an unreleased source implementation on `main`, retaining version
 `0.13.40`. No Webuzo compatibility witness has been created or admitted. It is
@@ -19,6 +21,12 @@ engine or run hidden tests. Its build identity includes the builder and tool
 inputs and is injected into the VMOD declaration before compilation. Private
 receipts stay private; only the verified immutable library and its BSD license
 are published into the addon's readable runtime directory.
+
+The earlier pESI build failed a separate actual Hestia nested/gzip/error check:
+serial delivery completed while parallel delivery ended with an incomplete
+response. A reviewed two-file optional-module patch is now bound into new build
+inputs and a new recipe. Source-only patch checks are separate from native
+qualification; no corrected Webuzo module has been built or admitted.
 
 Compatibility identifies the engine/SDK, exact modules, executable generator
 closure and relevant ESI semantics. Domain/account/token/port identities,
@@ -65,15 +73,19 @@ a passing result. There are no permanent tests per site or worker restart.
 
 ## Access blocker and resumption
 
-The disposable VM started and its fresh boot console reached login with the SSH
+Initially, the disposable VM started and its fresh boot console reached login with the SSH
 socket listening. The documented pinned SSH entry nevertheless ended in an OS
 TCP connection timeout. The documented authenticated console fallback rejected
 the stored credential. The cause inside the guest was not established; no
 firewall or network diagnosis is inferred from historical saved rules.
 
-No source was uploaded and no Webuzo build or runtime scenario ran in that
-guest. The VM was shut down cleanly and restored to its initial off state.
-Resumption requires working documented guest access. Snapshots, guest settings,
+No source was uploaded and no Webuzo build or runtime scenario ran during that
+attempt. The VM was shut down cleanly and restored to its initial off state.
+Later, the documented pinned guest entry succeeded after the current boot.
+Read-only disk and installed tool/SDK inventories completed. The guest has free
+space and inodes; the installed SDK matches the pinned revision. Missing build
+tools were cached privately on the host without installing them in the guest.
+The guest remains on in its current user-confirmed state. Snapshots, guest settings,
 credentials, firewall/network policy and production were not changed to force
 access or a passing result.
 

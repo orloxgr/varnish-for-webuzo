@@ -24,10 +24,13 @@ class OfflineQualifiedPackage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.inputs=json.loads(Path(os.environ['PESI_PACKAGE_INPUTS']).read_text())
-        cls.frozen={name:package.sha((ROOT/name).read_bytes()) for name in (
+        names = (
             'shared/parallel_esi.py','shared/parallel_esi_projection.py','shared/parallel_esi_storage.py',
             'shared/parallel_esi_vcl.py','shared/native_build.py','shared/native/cookie_handoff.c',
-            'shared/native/cookie_handoff.vcc','shared/native/parallel_esi.c')}
+            'shared/native/cookie_handoff.vcc','shared/native/parallel_esi.c')
+        names += tuple('shared/'+package.authority.MODULE_PATCH_ROOT+'/'+name
+                       for name in ('patch.json',*package.authority.MODULE_PATCH_FILES.values()))
+        cls.frozen={name:package.sha((ROOT/name).read_bytes()) for name in names}
     def test_exact_bytes_and_deterministic_roundtrip(self):
         first=package.create(**self.inputs);second=package.create(**self.inputs)
         self.assertEqual(package.sha(first),package.sha(second));self.assertEqual(first,second)

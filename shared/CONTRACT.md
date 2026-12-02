@@ -17,6 +17,14 @@ inside the builder. Actual build inputs and the binary hash identify an immutabl
 addon-owned module. Its VCC module identity includes that build identity so a
 previous DSO cannot be reused under a different build's description.
 
+The recorded `serial-error-parity-v1` source patch changes only the pinned
+optional module's two source files. The builder verifies the canonical patch
+manifest and both original/replacement hashes before replacing either file.
+Its complete `modulePatch` provenance is a build input, with a new recipe and
+immutable module identity. Earlier receipts and binaries remain preserved;
+they do not qualify the corrected build. Core code and administrator feature
+flags are unchanged. The executable projection includes all three patch assets.
+
 `parallel_esi_storage.py` publishes only the exact verified DSO and required BSD
 notice into the addon-owned readable runtime directory. Build receipts and
 qualification evidence stay root-private. Status is read-only; the existing
