@@ -15,6 +15,7 @@ struct delivery_fragment_batch {
     char digest[65];
     uint64_t occurrences;
     struct delivery_fragment_request *requested;
+    unsigned public_scope; /* schema2 explicit scope, never private-v1 */
 };
 struct delivery_fragment_failure {
     struct delivery_fragment_failure *next;
@@ -39,6 +40,8 @@ struct delivery_fragment_results {
     struct delivery_fragment_failure *failed;
     struct delivery_fragment_authority *authority;
     struct delivery_fragment_admission *admission;
+    struct delivery_fragment *public_rendered;
+    struct delivery_fragment_failure *public_failed;
 };
 struct delivery_reuse_admitted_fragment;
 struct delivery_reuse_context;

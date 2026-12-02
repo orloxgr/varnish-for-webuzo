@@ -438,6 +438,46 @@ $Restrict vcl_recv
 
 Authenticated capability operation only: register the exact installation batch route.
 
+$Function BOOL public_seed_available(STRING site, STRING host, STRING scope)
+$Restrict vcl_recv vcl_synth
+
+Accepted typed public seed capability on the exact authenticated scope.
+
+$Function VOID public_seed_revoke(STRING site, STRING host)
+$Restrict vcl_recv
+
+Revoke pending public fills before an authenticated native invalidation.
+
+$Function BOOL public_seed_dispatch()
+$Restrict vcl_recv vcl_hit vcl_hash vcl_deliver vcl_miss vcl_pass
+
+True only during an owned finite public probe, fill or batch dispatch.
+
+$Function BOOL public_seed_probe(PRIV_TOP)
+$Restrict vcl_miss vcl_pass
+
+Intercept a verified lookup-only miss before dispatching any origin work.
+
+$Function INT public_seed_deliver(PRIV_TOP)
+$Restrict vcl_deliver vcl_synth
+
+Advance the finite descriptor set; one selects a restart, minus one rejects it.
+
+$Function BOOL public_seed_hit(STRING site, STRING host, STRING receipt)
+$Restrict vcl_hit
+
+Validate the insertion receipt of a seeded ordinary public object.
+
+$Function BACKEND public_seed_backend(PRIV_TASK, PRIV_VCL)
+$Restrict vcl_backend_fetch
+
+Existing request-owned virtual source for an authenticated public fill.
+
+$Function BOOL public_seed_response()
+$Restrict vcl_backend_response
+
+Final source/CAS/deadline validation before ordinary public storage.
+
 $Function BOOL fragment_declaration(STRING scope)
 $Restrict vcl_recv
 
@@ -548,3 +588,35 @@ $Restrict vcl_backend_response
 Consume a genuine pending response for this live original's exact metadata
 fetch. Retry uses the same busyobj and unchanged engine retry budget; it never
 renders, grants admission, or transfers ownership beyond the original task.
+$Function VOID request_storage_managed()
+$Restrict vcl_recv
+
+Generated managed VCL only: opt into source-qualified request-owned storage.
+Use only with the generated std/purge/header/cookie_handoff VCL. Additional
+VMODs and arbitrary VCL lifecycle edits are outside this supported contract.
+
+$Function VOID request_storage_ingress()
+$Restrict vcl_recv
+
+Clamp a fresh reused request to its source-qualified embedded storage capacity.
+Run before host dispatch and early returns; never reset an active continuation.
+
+$Function INT public_seed_repair(PRIV_TOP)
+$Restrict vcl_hit
+
+After a revoked public object: lookup-only MISS or one owned normal-hash retry.
+
+$Function BOOL request_query()
+$Restrict vcl_recv
+
+Reuse the exact request-owned raw query without another workspace copy.
+
+$Function BOOL request_key_restore()
+$Restrict vcl_recv vcl_hash
+
+Restore the existing VCL-normalized key for this same task and exact URI.
+
+$Function VOID request_key_capture()
+$Restrict vcl_recv vcl_hash
+
+Capture the canonical key produced by the unchanged managed VCL normalization.

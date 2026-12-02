@@ -24,5 +24,11 @@
     "sha256": "8805476855497bc485586e075b70af6e5ef96a61e95ce4ed7e81b3fc7f684bb9",
     "upstreamGitBlob": "54f770b251e28cb9aa4aee37c74542ac48f4e1c9",
     "sourceUrl": "https://raw.githubusercontent.com/varnish/varnish/ffd36e9db9a1ec2bf6637deda180a87d40a13d0f/bin/vinyld/cache/cache_transport.h"
+  },
+  "requestStashHeader": {
+    "sha256": "b72d7e40602a43fdc2e8cf861d869f39de2e38666b30340e0e81a4c69022c2bf",
+    "sourceSha256": "241443cc812df75bda208afc7b4cb769b7b3ee4a14f5a51bf2beab43ef9530d9",
+    "upstreamGitBlob": "cf51b745b22154e8636a60e73fc1cd3ef279c8e5",
+    "sourceUrl": "https://raw.githubusercontent.com/varnish/varnish/ffd36e9db9a1ec2bf6637deda180a87d40a13d0f/bin/vinyld/cache/cache_req.c"
   }
 }

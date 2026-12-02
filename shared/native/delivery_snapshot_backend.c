@@ -75,7 +75,7 @@ static enum vfp_status delivery_snapshot_pull(struct vfp_ctx *vc, struct vfp_ent
     d = entry ? entry->delivery : NULL;
     if (d && stream->fragment_url) {
         f = delivery_fragment_named(d,stream->fragment_url);
-        if (f && f->cache_key && f->cache_ttl) { body = f->html; size = f->length; }
+        if (f && ((f->cache_key && f->cache_ttl) || (f->public_seed && public_seed_source(NULL,d,f)))) { body = f->html; size = f->length; }
     } else if (d && d->snapshot_mode && d->public_parent) {
         body = d->public_parent->body; size = d->public_parent->length;
     }
@@ -123,7 +123,19 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
     entry = delivery_entry(*(uint64_t *)priv->priv);
     d = entry ? entry->delivery : NULL;
     fragment = is_private ? delivery_fragment_named(d,ctx->http_bereq->hd[HTTP_HDR_URL].b) : NULL;
-    if (is_private) {
+    if (is_private && fragment && fragment->public_seed) {
+        const struct delivery_header *header;
+        if (!public_seed_source(ctx,d,fragment)) failed = 1;
+        else {
+            http_PutResponse(ctx->http_beresp,"HTTP/1.1",200,"OK");
+            for (header = fragment->headers; header; header = header->next) {
+                const char *line = WS_Copy(ctx->ws,header->line,-1);
+                if (!line || ctx->http_beresp->nhd >= ctx->http_beresp->shd) { failed = 1; break; }
+                http_SetHeader(ctx->http_beresp,line);
+            }
+            http_ForceHeader(ctx->http_beresp,HDR("X-SCP-Public-Fill"),d->public_seed->receipt);
+        }
+    } else if (is_private) {
         if (!d || !fragment || !fragment->cache_key || !fragment->cache_ttl ||
             (d->fragment_batch ? !fragment_source_owned(d,fragment->url,fragment->cache_key) : d->phase != D_DELIVERED)) failed = 1;
         else {
@@ -150,6 +162,7 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
                 /* No opaque publication token is copied into HTTP metadata.
                  * Its digest keeps the final binding at constant header cost. */
                 http_ForceHeader(ctx->http_beresp,h_guest_object_key,d->guest_key);
+                if (d->public_seed && d->public_seed->parsed) http_ForceHeader(ctx->http_beresp,HDR("X-SCP-Public-Fill"),d->public_seed->receipt);
                 http_ForceHeader(ctx->http_beresp,h_guest_object_manifest,digest);
                 if (d->guest_composition) {
                     http_Unset(ctx->http_beresp,h_guest_object_complete);
@@ -264,6 +277,44 @@ VCL_BOOL vmod_delivery_local_source(VRT_CTX, struct vmod_priv *priv) {
     return result;
 }
 
+VCL_BACKEND vmod_public_seed_backend(VRT_CTX, struct vmod_priv *task_priv, struct vmod_priv *vcl_priv) {
+    struct task *task = task_priv->priv;
+    const struct delivery_snapshot_vcl *module = vcl_priv->priv;
+    struct handoff *entry;
+    struct vmod_priv *filter;
+    const struct delivery_fragment *f;
+    int valid;
+    if (!task || !task->key || !module) return NULL;
+    pthread_mutex_lock(&lock);
+    entry = delivery_entry(task->key);
+    f = entry ? public_seed_named(entry->delivery,ctx->http_bereq->hd[HTTP_HDR_URL].b) : NULL;
+    valid = f && public_seed_source(ctx,entry->delivery,f);
+    pthread_mutex_unlock(&lock);
+    if (!valid) return NULL;
+    filter = VRT_priv_task(ctx,&private_filter_task_token);
+    if (!filter) { VRT_fail(ctx,"Public fragment source association unavailable"); return NULL; }
+    filter->priv = &task->key; return module->backend;
+}
+VCL_BOOL vmod_public_seed_response(VRT_CTX) {
+    const struct vmod_priv *priv = VRT_priv_task_get(ctx,&private_filter_task_token);
+    const struct handoff *entry;
+    const struct delivery_fragment *f;
+    double remaining;
+    int valid;
+    if (!priv || !priv->priv) return 0;
+    pthread_mutex_lock(&lock);
+    entry = delivery_entry(*(uint64_t *)priv->priv);
+    f = entry ? public_seed_named(entry->delivery,ctx->http_bereq->hd[HTTP_HDR_URL].b) : NULL;
+    if (!f) { pthread_mutex_unlock(&lock); return 0; }
+    valid = public_seed_source(ctx,entry->delivery,f) && http_GetStatus(ctx->http_beresp) == 200 &&
+        !http_CountHdr(ctx->http_beresp,H_Set_Cookie) && !http_CountHdr(ctx->http_beresp,h_set_cookie2);
+    remaining = f->cache_deadline-VTIM_real();
+    pthread_mutex_unlock(&lock);
+    if (!valid) { VRT_l_beresp_uncacheable(ctx,1); VRT_l_beresp_ttl(ctx,0); return 1; }
+    if (VRT_r_beresp_ttl(ctx) > remaining) VRT_l_beresp_ttl(ctx,remaining);
+    return 1;
+}
+
 /* Only a backend task bound to the prepared top request may fill a private
  * native object. Browser lookup fields alone cannot select this body source. */
 VCL_BACKEND vmod_delivery_private_backend(VRT_CTX, struct vmod_priv *task_priv, struct vmod_priv *vcl_priv) {
@@ -305,8 +356,12 @@ VCL_BOOL vmod_delivery_private_source(VRT_CTX) {
     if (!priv || !priv->priv) return 0;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(*(uint64_t *)priv->priv);
+    if (entry && entry->delivery && public_seed_named(entry->delivery,ctx->http_bereq->hd[HTTP_HDR_URL].b)) {
+        pthread_mutex_unlock(&lock); return 0;
+    }
     f = entry && entry->delivery && (entry->delivery->phase == D_DELIVERED || entry->delivery->fragment_batch)
         ? delivery_fragment_named(entry->delivery,ctx->http_bereq->hd[HTTP_HDR_URL].b) : NULL;
+    if (f && f->public_seed) { pthread_mutex_unlock(&lock); return 0; }
     valid = f && f->cache_key && f->cache_ttl &&
         http_GetStatus(ctx->http_beresp) == 200 && !http_CountHdr(ctx->http_beresp,H_Set_Cookie);
     if (valid && entry->delivery->fragment_batch)

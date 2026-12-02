@@ -119,7 +119,7 @@ sub vcl_recv {
             ' if (req.method == "UC-PRIVATE-GET") { call scp_private_lookup; }\n'+
             ' if (req.http.X-UltraCache-Token == '+quoted(site['token'])+') { call wvw_http_control; }\n'+
             ' if (req.method != "PURGE") { return (synth(403)); }\n'+
-            ' ban("obj.http.X-WV-Site == '+site['id']+'"); return (synth(200, "Site cache cleared")); }\n }')
+            ' cookie_handoff.public_seed_revoke(req.http.X-WV-Site,req.http.host); ban("obj.http.X-WV-Site == '+site['id']+'"); return (synth(200, "Site cache cleared")); }\n }')
     text.append('''
  if (req.method == "PURGE" || req.method == "BAN" || req.method == "UC-PRIVATE-GET") { return (synth(403)); }
  if (!req.http.X-WV-Site) { return (synth(421)); }
@@ -150,7 +150,7 @@ sub vcl_recv {
  if (req.http.X-Forwarded-Proto == "https") { set req.backend_hint = secure; }
  else { set req.http.X-Forwarded-Proto = "http"; set req.backend_hint = plain; }
  set req.http.X-Forwarded-For = req.http.X-Real-IP;
- set req.http.X-WV-Origin = '''+quoted(origin_secret)+''';
+ if (req.http.X-WV-Profile == "ultracache") { cookie_handoff.request_storage_managed(); }
  call scp_selection_context;
  std.collect(req.http.Cookie, "; ");
  if (req.http.X-WV-Disabled) { set req.http.X-WV-Reason = "site-disabled"; return (pass); }
@@ -187,11 +187,11 @@ sub vcl_hit {
  if (req.http.X-WV-Soft-Purge == "1") { call wvw_soft_purge; }
  call scp_hit;
 }
-sub vcl_miss { call scp_private_miss; call scp_cookie_miss; if (req.http.X-WV-Soft-Purge == "1") { call wvw_soft_purge; } }
+sub vcl_miss { if (cookie_handoff.public_seed_probe()) { return (synth(204, "Public dependency missing")); } call scp_private_miss; call scp_cookie_miss; if (req.http.X-WV-Soft-Purge == "1") { call wvw_soft_purge; } }
 sub wvw_soft_purge {
  set req.http.X-WV-Soft-Purge = purge.soft(); return (synth(200, "Soft purge completed"));
 }
-sub vcl_backend_fetch { unset bereq.http.X-WV-Gateway; call scp_backend_fetch; }
+sub vcl_backend_fetch { unset bereq.http.X-WV-Gateway; set bereq.http.X-WV-Origin = '''+quoted(origin_secret)+'''; call scp_backend_fetch; }
 sub vcl_backend_error { cookie_handoff.discard(); }
 sub vcl_backend_response {
  unset beresp.http.X-WV-Gateway;

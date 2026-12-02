@@ -23,6 +23,11 @@ void delivery_fragment_batch_free(struct delivery_fragment_batch *b) {
 void delivery_fragment_results_free(struct delivery_fragment_results *r) {
     if (!r) return;
     delivery_free_fragments(r->rendered);
+    delivery_free_fragments(r->public_rendered);
+    while (r->public_failed) {
+        struct delivery_fragment_failure *f = r->public_failed;
+        r->public_failed = f->next; free(f->url); free(f->code); free(f);
+    }
     while (r->failed) {
         struct delivery_fragment_failure *f = r->failed;
         r->failed = f->next; free(f->url); free(f->code); free(f);
@@ -387,6 +392,7 @@ int delivery_fragment_batch_parse_scoped(const char *token, size_t length,
     struct delivery_fragment_batch *b = NULL;
     struct reader r;
     unsigned seen = 0;
+    uint64_t schema = 0;
     int ok = 0;
     if (!out) return 0;
     *out = NULL;
@@ -430,10 +436,12 @@ int delivery_fragment_batch_parse_scoped(const char *token, size_t length,
         else if (equal(key,"sourceUrl")) bit = 2;
         else if (equal(key,"context")) bit = 4;
         else if (equal(key,"fragments")) bit = 8;
+        else if (equal(key,"scope")) bit = 16;
         else goto done;
         if (seen & bit) goto done;
         seen |= bit;
-        if (bit == 1) { if (!number(&r,&version) || version != 1) goto done; }
+        if (bit == 1) { if (!number(&r,&version) || (version != 1 && version != 2)) goto done; schema = version; }
+        else if (bit == 16) { if (!string(&r,&text) || !equal(text,"public")) goto done; b->public_scope = 1; }
         else if (bit == 2) {
             if (!string(&r,&text) || strlen(text.data) != text.length || !delivery_relative(text.data)) goto done;
             b->source_url = copy(text); if (!b->source_url) goto done;
@@ -443,7 +451,7 @@ int delivery_fragment_batch_parse_scoped(const char *token, size_t length,
         if (!take(&r,',')) goto done;
     }
     whitespace(&r);
-    if (seen != 15 || r.offset != r.length) goto done;
+    if ((schema == 1 ? seen != 15 : seen != 31) || r.offset != r.length) goto done;
     frame = malloc(sizeof(purpose)-1+length);
     if (!frame) goto done;
     memcpy(frame,purpose,sizeof(purpose)-1);
@@ -638,10 +646,14 @@ int delivery_fragment_envelope_parse_v1(const char *body, size_t length,
         else if (equal(key,"failedFragments")) bit = 32;
         else if (equal(key,"authority")) bit = 64;
         else if (equal(key,"reuseAdmission")) bit = 128;
+        else if (batch->public_scope && equal(key,"publicFragmentsVersion")) bit = 256;
+        else if (batch->public_scope && equal(key,"renderedPublicFragments")) bit = 512;
+        else if (batch->public_scope && equal(key,"failedPublicFragments")) bit = 1024;
         else goto done;
         if (seen & bit) goto done;
         seen |= bit;
         if (bit == 1) { if (!number(&r,&version) || version != 2) goto done; }
+        else if (bit == 256) { if (!number(&r,&version) || version != 1) goto done; }
         else if (bit == 2 || bit == 4 || bit == 8) {
             const char *expected = bit == 2 ? request_id : bit == 4 ? original_url : batch->digest;
             if (!string(&r,&text) || !equal(text,expected)) goto done;
@@ -649,6 +661,21 @@ int delivery_fragment_envelope_parse_v1(const char *body, size_t length,
             uint64_t total;
             if (!selection_fragments_mode(&r,&result->rendered,&total,1)) goto done;
         } else if (bit == 32) { if (!fragment_batch_failures(&r,result)) goto done; }
+        else if (bit == 512) {
+            struct reader scan = r;
+            size_t start = r.offset;
+            scan.buffer = malloc(length+1);
+            if (!scan.buffer) goto done;
+            memcpy(scan.buffer,r.buffer,length+1);
+            int valid = reuse_skip_value(&scan); free(scan.buffer);
+            if (!valid || !delivery_public_fragments_parse(r.buffer+start,scan.offset-start,&result->public_rendered)) goto done;
+            r.offset = scan.offset;
+        } else if (bit == 1024) {
+            struct delivery_fragment_results failures = {0};
+            int valid = fragment_batch_failures(&r,&failures);
+            result->public_failed = failures.failed;
+            if (!valid) goto done;
+        }
         else if (bit == 64) { if (!fragment_batch_authority(&r,result)) goto done; }
         else {
             size_t start;
@@ -661,7 +688,13 @@ int delivery_fragment_envelope_parse_v1(const char *body, size_t length,
         if (!take(&r,',')) goto done;
     }
     whitespace(&r);
-    if ((seen & ~192U) != 63 || r.offset != r.length || !fragment_results_complete(batch,result)) goto done;
+    if (r.offset != r.length) goto done;
+    if (batch->public_scope) {
+        struct delivery_fragment_results typed = {0};
+        if (seen != (63U|256U|512U|1024U) || result->rendered || result->failed) goto done;
+        typed.rendered = result->public_rendered; typed.failed = result->public_failed;
+        if (!fragment_results_complete(batch,&typed)) goto done;
+    } else if ((seen & ~192U) != 63 || !fragment_results_complete(batch,result)) goto done;
     *out = result; result = NULL; ok = 1;
 done:
     delivery_fragment_results_free(result); free(r.buffer); return ok;

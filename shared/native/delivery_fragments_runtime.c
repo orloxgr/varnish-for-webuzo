@@ -135,12 +135,13 @@ VCL_INT vmod_fragment_recv(VRT_CTX, struct vmod_priv *priv, VCL_STRING site) {
     unsigned char compression_key[32] = {0};
     char ticket_digest[65] = {0};
     int parsed;
+    if (d && d->public_seed && d->public_seed->phase > PS_IDLE && d->public_seed->phase < PS_DONE) return 0;
     if (d && d->fragment_batch) {
         struct delivery_fragment *current = d->phase == D_FRAGMENT_METADATA ? d->fragment_metadata_cursor : d->fragment_cursor;
         if (!site || strcmp(site,d->site) || !fragment_dispatch_owner(ctx,d) || !current) return -1;
         http_Unset(ctx->http_req,H_Cookie); http_Unset(ctx->http_req,H_Authorization);
         http_Unset(ctx->http_req,H_Accept_Encoding);
-        VRT_l_req_url(ctx,NULL,TOSTRAND(current->url));
+        delivery_request_url(ctx,current->url);
         http_ForceHeader(ctx->http_req,h_private_key,current->cache_key);
         if (d->phase == D_FRAGMENT_METADATA) VRT_l_req_hash_always_miss(ctx,1);
         http_ForceHeader(ctx->http_req,h_key,d->request_id);
@@ -162,6 +163,9 @@ VCL_INT vmod_fragment_recv(VRT_CTX, struct vmod_priv *priv, VCL_STRING site) {
     if (!scope) return 0;
     parsed = application_scope && delivery_fragment_batch_request(url,&token,&subset) &&
         delivery_fragment_batch_parse_scoped(token,strlen(token),compression_key,application_scope,&batch);
+    /* Public plans are dispatched only by their owning guest continuation,
+     * never as a browser-created private/anonymous batch. */
+    if (parsed && batch->public_scope) { delivery_fragment_batch_free(batch); batch = NULL; parsed = 0; }
     if (parsed) memcpy(ticket_digest,batch->digest,65);
     if (parsed && !delivery_fragment_batch_select(batch,token,subset)) {
         delivery_fragment_batch_free(batch); batch = NULL; parsed = 0;
@@ -251,7 +255,7 @@ VCL_INT vmod_fragment_deliver(VRT_CTX, struct vmod_priv *priv) {
     struct continuation *d = priv->priv;
     struct delivery_fragment *f;
     unsigned count = 0;
-    if (!d || !d->fragment_batch || ctx->req->esi_level) return 0;
+    if (!d || !d->fragment_batch || d->fragment_batch->public_scope || ctx->req->esi_level) return 0;
     if (d->failed) return -1;
     if (d->phase == D_PREPARE) {
         if (d->fragment_error_status) return (VCL_INT)d->fragment_error_status;
@@ -266,9 +270,13 @@ VCL_INT vmod_fragment_deliver(VRT_CTX, struct vmod_priv *priv) {
         }
         /* Reserve exactly the finite verified dispatch sequence, not a product
          * batch cap or a browser-set global restart allowance. */
-        if (ctx->req->restarts == UINT_MAX || count > UINT_MAX-ctx->req->restarts-1) return -1;
-        if (ctx->req->max_restarts < ctx->req->restarts+count+1)
-            ctx->req->max_restarts = ctx->req->restarts+count+1;
+        if (count && (ctx->req->restarts == UINT_MAX || count > (UINT_MAX-ctx->req->restarts-1)/2 ||
+            !delivery_request_restarts(ctx,ctx->req->restarts+2*count+1))) {
+            /* The completed provider result stays usable, but resource or
+             * unsupported-engine failure cannot advertise cache admission. */
+            for (f = d->fragments; f; f = f->next) fragment_request_local(d,f);
+            d->fragment_metadata_done = 2;
+        }
         d->fragment_cursor = d->fragments;
     } else if (d->phase == D_FRAGMENT_OBJECT) {
         if (!d->fragment_cursor || ctx->req->restarts != d->fragment_restart ||
@@ -314,7 +322,7 @@ VCL_INT vmod_fragment_deliver(VRT_CTX, struct vmod_priv *priv) {
     }
     if (d->fragment_metadata_cursor) {
         if (ctx->req->restarts == UINT_MAX) return -1;
-        if (ctx->req->max_restarts < ctx->req->restarts+1) ctx->req->max_restarts = ctx->req->restarts+1;
+        if (!delivery_request_restarts(ctx,ctx->req->restarts+1)) return -1;
         free(d->fragment_resume_uri); d->fragment_resume_uri = strdup(ctx->http_req->hd[HTTP_HDR_URL].b);
         if (!d->fragment_resume_uri) return -1;
         d->fragment_restart = ctx->req->restarts+1; d->phase = D_FRAGMENT_METADATA;
@@ -339,7 +347,7 @@ VCL_INT vmod_fragment_deliver(VRT_CTX, struct vmod_priv *priv) {
         if (!changed) break;
         if (!fragment_retire(d,f)) return -1;
     }
-    VRT_l_req_url(ctx,NULL,TOSTRAND(d->url));
+    delivery_request_url(ctx,d->url);
     http_Unset(ctx->http_req,h_private_key);
     return WS_Overflowed(ctx->ws) ? -1 : 2;
 }

@@ -17,6 +17,7 @@ if (req.http.X-SCP-Delivery-State == "3") {
     return (hash);
 }
 if (req.http.X-SCP-Delivery-State == "-1") { return (synth(503, "Delivery continuation failed")); }
+if (req.http.X-SCP-Delivery-State == "-2") { return (synth(409,"Public fragment state conflict")); }
 unset req.http.X-SCP-Delivery-State;
 # Private/session ESI transport.
 if (req.esi_level == 0) {
@@ -100,6 +101,7 @@ if (req.http.Accept-Encoding) {
 # An explicitly opted-in composition request needs an origin-approved parent.
 # This is the ESI application contract, not another cookie classification list.
 sub scp_ultracache_hit {
+if (cookie_handoff.public_seed_dispatch()) { return; }
 if (cookie_handoff.guest_shared_pending() &&
     !cookie_handoff.guest_shared_hit(obj.http.X-SCP-Guest-Key,obj.http.X-SCP-Guest-Manifest,
         (obj.http.X-SCP-Guest-Complete == "1" ||
@@ -127,6 +129,14 @@ if (
 }
 }
 sub scp_ultracache_backend_fetch {
+if (cookie_handoff.public_seed_backend()) {
+    set bereq.backend = cookie_handoff.public_seed_backend();
+    unset bereq.http.Cookie;
+    unset bereq.http.Authorization;
+    unset bereq.http.X-SCP-Aggressive;
+    unset bereq.http.X-SCP-Aggressive-TTL;
+    return (fetch);
+}
 if (bereq.http.X-SCP-Private-Key) {
     if (cookie_handoff.delivery_reuse_backend()) {
         call scp_delivery_authorization;
@@ -283,6 +293,16 @@ sub scp_ultracache_fragment_http_response {
     }
 }
 sub scp_ultracache_backend_response {
+    if (cookie_handoff.public_seed_response()) {
+        set beresp.do_stream = false;
+        set beresp.grace = 0s;
+        set beresp.keep = 0s;
+        if (beresp.status == 200 && beresp.http.Surrogate-Control ~ "(?i)ESI/1[.]0") {
+            set beresp.do_esi = true;
+            set beresp.filters = "uc_request_snapshot esi";
+        } else { set beresp.filters = "uc_request_snapshot"; }
+    }
+
     if (cookie_handoff.delivery_capture()) {
         # A private transient fetch object is discarded at the prepare restart.
         # Its complete body must be captured before vcl_deliver can resume.
@@ -383,6 +403,7 @@ sub scp_ultracache_deliver {
     }
     if (req.http.X-SCP-Delivery-State == "1") { return (restart); }
     if (req.http.X-SCP-Delivery-State == "2") { return (synth(200, "Private document")); }
+    if (req.http.X-SCP-Delivery-State == "-2") { return (synth(409,"Public fragment state conflict")); }
     if (req.http.X-SCP-Delivery-State == "-1") { return (synth(503, "Delivery continuation failed")); }
     unset req.http.X-SCP-Delivery-State;
     if (cookie_handoff.delivery_warm_parent_result()) {
@@ -424,6 +445,21 @@ sub vcl_backend_error {
     }
 }
 sub vcl_synth {
+    set req.http.X-SCP-Public-Seed-State = cookie_handoff.public_seed_deliver();
+    if (req.http.X-SCP-Public-Seed-State == "1") { return (restart); }
+    if (req.http.X-SCP-Public-Seed-State == "-2") {
+        set resp.status = 409;
+        set resp.http.Cache-Control = "private, no-store";
+        set resp.body = "Public fragment state conflict";
+        return (deliver);
+    }
+    if (req.http.X-SCP-Public-Seed-State == "-1") {
+        set resp.status = 503;
+        set resp.http.Cache-Control = "private, no-store";
+        set resp.body = "Public fragment continuation failed";
+        return (deliver);
+    }
+    unset req.http.X-SCP-Public-Seed-State;
     if (cookie_handoff.fragment_synth()) { return (deliver); }
     call scp_public_source_diagnostic;
     unset resp.http.X-UltraCache-Delivery-Outcome;

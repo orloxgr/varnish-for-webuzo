@@ -13,6 +13,7 @@ struct text { const char *data; size_t length; };
 void delivery_free_fragments(struct delivery_fragment *f) {
     while (f) {
         struct delivery_fragment *next = f->next;
+        while (f->headers) { struct delivery_header *h = f->headers; f->headers = h->next; free(h->line); free(h); }
         free(f->url); free(f->html); free(f->cache_key); free(f->cache_tags); free(f); f = next;
     }
 }
@@ -507,3 +508,4 @@ int delivery_cookie_envelope_parse(const char *body, size_t length,
 #include "delivery_reuse_wire.c"
 #include "delivery_reuse_metadata.c"
 #include "delivery_fragments_wire.c"
+#include "delivery_public_seed_wire.c"

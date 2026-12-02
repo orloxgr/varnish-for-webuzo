@@ -13,6 +13,7 @@ struct guest_input_publication {
     struct delivery_reuse_recipe *recipe;
     unsigned char *empty_projection;
     size_t empty_length;
+    char *public_ticket;
 };
 static size_t guest_input_bucket(const char *key, const char *manifest) {
     size_t i, bucket = 0;
@@ -21,7 +22,7 @@ static size_t guest_input_bucket(const char *key, const char *manifest) {
 }
 static void guest_input_publication_free(struct guest_input_publication *p) {
     delivery_reuse_recipe_free(p->recipe);
-    delivery_reuse_frame_free(p->empty_projection,p->empty_length); free(p);
+    delivery_reuse_frame_free(p->empty_projection,p->empty_length); free(p->public_ticket); free(p);
 }
 static void guest_input_publications_prune(struct guest_input_publication **head, double now) {
     while (*head) {
@@ -31,6 +32,13 @@ static void guest_input_publications_prune(struct guest_input_publication **head
     }
 }
 
+struct public_fill_receipt {
+    struct public_fill_receipt *next;
+    char token[65];
+    unsigned state; /* 0 pending, 1 committed, 2 revoked */
+    double deadline;
+    uint64_t revision;
+};
 struct public_declaration {
     struct public_declaration *next;
     char *site, *host, *scope, *wordpress_policy, *names, *guest_policy;
@@ -38,16 +46,26 @@ struct public_declaration {
     unsigned public_projection;
     unsigned inline_selection;
     unsigned guest_public_esi;
+    unsigned public_seed;
+    uint64_t public_fill_revision;
+    struct public_fill_receipt *public_fills; /* authority metadata only, no bytes */
     unsigned backend_features;
     unsigned parent_enabled; /* metadata/fragment authority may remain active */
     struct guest_input_publication *guest_inputs[BUCKETS]; /* publication metadata, no visitor state */
 };
 static struct public_declaration *public_declarations;
+static void public_seed_revoke_locked(struct public_declaration *p) {
+    struct public_fill_receipt *r;
+    for (r = p->public_fills; r; r = r->next) if (!r->state) r->state = 2;
+    if (p->public_fill_revision != UINT64_MAX) ++p->public_fill_revision;
+    else p->public_seed = 0;
+}
 static unsigned public_selection_vcls;
 static char public_registry_epoch[65];
 
 static void public_declaration_free(struct public_declaration *p) {
     size_t i;
+    while (p->public_fills) { struct public_fill_receipt *r = p->public_fills; p->public_fills = r->next; free(r); }
     for (i = 0; i < BUCKETS; ++i) while (p->guest_inputs[i]) {
         struct guest_input_publication *next = p->guest_inputs[i]->next;
         guest_input_publication_free(p->guest_inputs[i]); p->guest_inputs[i] = next;
@@ -209,6 +227,10 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
             HDR("X-UltraCache-Public-Selection-Inline-Version"),"1");
         next->guest_public_esi = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Guest-Public-ESI-Version"),"1");
+        next->public_seed = next->guest_public_esi && next->public_source && next->public_projection &&
+            fragment_declaration_active(ctx,scope) && vmod_delivery_reuse_available(ctx) &&
+            delivery_header_equals(ctx->http_req,HDR("X-UltraCache-Fragment-Public-Seed-Version"),"1");
+        next->public_fill_revision = 1;
         if (!next->site || !next->host || !next->scope || !next->wordpress_policy || !next->names || !next->guest_policy) { public_declaration_free(next); return 0; }
     }
     pthread_mutex_lock(&lock);
@@ -221,7 +243,10 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         if (next && !strcmp(old->wordpress_policy,next->wordpress_policy) &&
             !strcmp(old->names,next->names) && !strcmp(old->guest_policy,next->guest_policy) &&
             old->public_source == next->public_source && old->public_projection == next->public_projection &&
-            old->inline_selection == next->inline_selection && old->guest_public_esi == next->guest_public_esi) {
+            old->inline_selection == next->inline_selection && old->guest_public_esi == next->guest_public_esi &&
+            old->public_seed == next->public_seed) {
+            next->public_fill_revision = old->public_fill_revision;
+            next->public_fills = old->public_fills; old->public_fills = NULL;
             memcpy(next->guest_inputs,old->guest_inputs,sizeof(old->guest_inputs));
             memset(old->guest_inputs,0,sizeof(old->guest_inputs));
         }
@@ -229,6 +254,27 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
     }
     if (next) { next->next = public_declarations; public_declarations = next; }
     pthread_mutex_unlock(&lock); return 1;
+}
+VCL_BOOL vmod_public_seed_available(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    const struct public_declaration *p;
+    int available;
+    (void)ctx;
+    if (!site || !host || !scope) return 0;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->public_seed;
+    pthread_mutex_unlock(&lock); return available;
+}
+/* In-flight admission revision only: normal BAN/PURGE still owns which
+ * retained objects are invalidated. Conservative host scope never broadens it. */
+VCL_VOID vmod_public_seed_revoke(VRT_CTX, VCL_STRING site, VCL_STRING host) {
+    struct public_declaration *p;
+    (void)ctx;
+    if (!site || !host) return;
+    pthread_mutex_lock(&lock);
+    for (p = public_declarations; p; p = p->next) if (!strcmp(p->site,site) && !strcmp(p->host,host)) {
+        public_seed_revoke_locked(p);
+    }
+    pthread_mutex_unlock(&lock);
 }
 VCL_STRING vmod_selection_enabled(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
     const struct public_declaration *p;
@@ -350,6 +396,7 @@ VCL_BOOL vmod_guest_warm_parent(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL
 }
 
 VCL_VOID vmod_guest_select(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL_STRING rules) {
+    if (public_seed_dispatch(ctx)) return;
     struct guest_request *g = guest_context(ctx);
     struct public_declaration *p;
     const char *host = NULL, *identity;
@@ -374,9 +421,10 @@ VCL_VOID vmod_guest_select(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL_STRI
     }
     pthread_mutex_unlock(&lock);
     if (!g->policy) return;
+    g->native_policy = strdup(policy); g->rules = strdup(rules ? rules : "");
     g->site = strdup(site); g->host = strdup(host); g->url = strdup(ctx->http_req->hd[HTTP_HDR_URL].b);
     g->shared_candidate = shared || public;
-    if (!g->wordpress_policy || !g->scope || !g->epoch || !g->site || !g->host || !g->url) {
+    if (!g->native_policy || !g->rules || !g->wordpress_policy || !g->scope || !g->epoch || !g->site || !g->host || !g->url) {
         VRT_fail(ctx,"Guest policy snapshot unavailable"); return;
     }
     identity = WS_Printf(ctx->ws,"%s|%s|%s|%s|%s|%s|%s|%s",
@@ -415,13 +463,17 @@ static void guest_inputs_remember(VRT_CTX, struct continuation *d, struct delive
     struct guest_input_publication *p, **slot;
     size_t bucket;
     char manifest[65];
-    if (!d->guest_complete || !s->guest_inputs || d->public_deadline <= ctx->now ||
+    if (!d->guest_complete || (!s->guest_inputs && !s->public_fragment_ticket) || d->public_deadline <= ctx->now ||
         !delivery_selection_digest((const unsigned char *)d->manifest,strlen(d->manifest),manifest)) return;
     p = calloc(1,sizeof(*p));
     if (!p) return; /* Optional evidence failure retains legacy no-Cookie service. */
-    if (delivery_reuse_input_projection(s->guest_inputs->inputs,NULL,0,
+    if (s->guest_inputs && delivery_reuse_input_projection(s->guest_inputs->inputs,NULL,0,
         &p->empty_projection,&p->empty_length) != DELIVERY_REUSE_INPUT_OK) { free(p); return; }
     memcpy(p->key,d->guest_key,65); memcpy(p->manifest,manifest,65); p->deadline = d->public_deadline;
+    if (s->public_fragment_ticket && d->public_seed && d->public_seed->parsed) {
+        p->public_ticket = strdup(s->public_fragment_ticket);
+        if (!p->public_ticket) { guest_input_publication_free(p); return; }
+    }
     /* The projected COMPLETE reply was already bound to the captured source's
      * manifest AND generation after native validation of its snapshot bytes.
      * That signed locator owns URL/context/generation/fragments. Remember its
@@ -466,7 +518,7 @@ VCL_BOOL vmod_guest_shared_hit(VRT_CTX, VCL_STRING key, VCL_STRING manifest, VCL
     guest_input_publications_prune(&owner->guest_inputs[bucket],ctx->now);
     for (p = owner->guest_inputs[bucket]; p; p = p->next)
         if (!strcmp(p->key,key) && !strcmp(p->manifest,manifest)) break;
-    if (!p) { reason = "input-evidence-unavailable"; goto done; }
+    if (!p || !p->recipe) { reason = "input-evidence-unavailable"; goto done; }
     valid = delivery_reuse_input_projection(p->recipe->inputs,(const unsigned char *)g->original_cookie,
         strlen(g->original_cookie),&actual,&actual_length) == DELIVERY_REUSE_INPUT_OK;
     if (!valid) { reason = "input-projection-unavailable"; goto done; }
@@ -578,8 +630,8 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         g->disabled = 0;
         vmod_guest_select(ctx,site,policy,rules);
         g->disabled = 1;
-        if (!g->key || ctx->req->max_restarts > UINT_MAX-2) return -1;
-        ctx->req->max_restarts += 2; /* the two owned native snapshot fills */
+        if (!g->key || ctx->req->max_restarts > UINT_MAX-2 ||
+            !delivery_request_restarts(ctx,ctx->req->max_restarts+2)) return -1;
         d->warm_pair = 1;
     }
     /* A projected declaration uses the ordinary public tuple lookup. A
@@ -637,6 +689,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     buckets[entry->key % BUCKETS] = entry; ++live; d->association.key = entry->key; d->association.owner = entry;
     pthread_mutex_unlock(&lock);
     snprintf(d->request_id,sizeof(d->request_id),"%" PRIu64,entry->key);
+    if (!public_seed_capture(ctx,d)) return -1;
     d->restart = ctx->req->restarts; d->phase = D_PREPARE;
     if (g && g->disabled) g->fallback_restart = 0;
     http_ForceHeader(ctx->http_req,h_key,d->request_id);
@@ -732,6 +785,7 @@ static int public_selection_accept(VRT_CTX, struct continuation *d) {
         d->source_stage = SOURCE_COMPLETE;
     }
     d->cookie_delivery = s->cookie_delivery;
+    if (!public_seed_accept(ctx,d,s)) { d->diagnostic_reason = "public-seed-binding"; return 0; }
     guest_inputs_remember(ctx,d,s);
     if (d->guest_complete && d->source_projected) {
         struct guest_request *g = guest_context(ctx);

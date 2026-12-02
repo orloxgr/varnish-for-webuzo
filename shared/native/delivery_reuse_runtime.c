@@ -90,7 +90,8 @@ static int delivery_reuse_schedule(VRT_CTX, struct vmod_priv *priv, struct conti
     (void)priv;
     static const char prefix[] = "/__ultracache-native/reuse-v1/";
     if (!d->reuse_candidate || d->reuse_done || d->public_deadline <= ctx->now ||
-        ctx->req->restarts > UINT_MAX-2 || ctx->req->max_restarts > UINT_MAX-2) return 0;
+        ctx->req->restarts > UINT_MAX-2 || ctx->req->max_restarts > UINT_MAX-2 ||
+        !delivery_request_restarts(ctx,ctx->req->max_restarts+2)) return 0;
     header = delivery_reuse_make_finalize(ctx,d);
     d->reuse_finalize_header = header;
     if (!header || !*header || !(d->reuse_metadata_uri = malloc(sizeof(prefix)+64))) {
@@ -102,7 +103,6 @@ static int delivery_reuse_schedule(VRT_CTX, struct vmod_priv *priv, struct conti
     /* Two finite owner transitions: metadata then original parent. Preserve
      * the original request's remaining recovery headroom by adding exactly
      * these transitions once. No global/application timeout or loop changes. */
-    ctx->req->max_restarts += 2;
     free(d->body); d->body = NULL; d->length = d->capacity = 0;
     d->complete = 0; d->reuse_done = 1; d->reuse_final_restart = ctx->req->restarts+1;
     d->phase = D_FINALIZE_QUEUED; return 1;
@@ -110,7 +110,7 @@ static int delivery_reuse_schedule(VRT_CTX, struct vmod_priv *priv, struct conti
 static int delivery_reuse_recv(VRT_CTX, struct continuation *d) {
     if (ctx->req->restarts != d->reuse_final_restart || !d->reuse_metadata_uri || d->failed) return -1;
     if (d->phase == D_FINALIZE_QUEUED) {
-        VRT_l_req_url(ctx,NULL,TOSTRAND(d->reuse_metadata_uri));
+        delivery_request_url(ctx,d->reuse_metadata_uri);
         http_ForceHeader(ctx->http_req,h_private_key,d->reuse_metadata_key);
         http_ForceHeader(ctx->http_req,h_key,d->request_id);
         http_ForceHeader(ctx->http_req,HDR("X-SCP-Key-URL"),d->reuse_metadata_uri);

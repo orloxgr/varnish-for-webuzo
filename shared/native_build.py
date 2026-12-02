@@ -48,13 +48,18 @@ def native_reuse_source(include):
         transport=(receipt.parent/'cache_transport.h').read_bytes()
         if hashlib.sha256(transport).hexdigest()!=record.get('transportHeader',{}).get('sha256'):
             raise RuntimeError('Bundled native transport differs from verified source')
+        stash = None
+        if record.get('requestStashHeader'):
+            stash=(receipt.parent/'cache_req_stash.h').read_bytes()
+            if hashlib.sha256(stash).hexdigest()!=record['requestStashHeader'].get('sha256'):
+                raise RuntimeError('Bundled native request stash differs from verified source')
         if revision!=installed[1]:continue
         layouts=record.get('installedHeaders',{})
         if set(layouts)!={'cache/cache.h','cache/cache_int.h','waiter/waiter.h'}:
             raise RuntimeError('Incomplete bundled native engine layout receipt')
         if any(hashlib.sha256((include/name).read_bytes()).hexdigest()!=expected for name,expected in layouts.items()):
             continue
-        return header,record,pool,counters,transport
+        return header,record,pool,counters,transport,stash
     return None
 
 
@@ -67,8 +72,8 @@ def build():
         raise RuntimeError('Install the development package matching the native Varnish engine')
     inputs = {name:(source/name).read_bytes() for name in
               ('cookie_handoff.c','cookie_handoff.vcc','delivery_continuation.c',
-               'delivery_envelope.c','delivery_envelope.h','delivery_selection.c','delivery_guest_composition.c',
-               'public_selection_registry.c','selection_digest.c','delivery_snapshot_backend.c','delivery_reuse.c',
+               'delivery_envelope.c','delivery_envelope.h','delivery_selection.c','delivery_guest_composition.c','delivery_public_seed_wire.c','delivery_public_seed_runtime.c',
+               'public_selection_registry.c','selection_digest.c','delivery_snapshot_backend.c','delivery_reuse.c','delivery_request_stash.c',
                'delivery_reuse_inputs.c','delivery_reuse_inputs.h','reuse_authority.c',
                'delivery_mutation_wire.c','delivery_mutation_wire.h','delivery_public_projection_wire.c','mutation_backend.c',
                'delivery_reuse_wire.c','delivery_reuse_wire.h','delivery_reuse_metadata.c','delivery_reuse_runtime.c',
@@ -91,6 +96,7 @@ def build():
         inputs['engine-pool-header'] = private_reuse[2]
         inputs['engine-counter-header'] = private_reuse[3]
         inputs['engine-transport-header'] = private_reuse[4]
+        if private_reuse[5]: inputs['engine-request-stash-header'] = private_reuse[5]
         inputs['engine-private-receipt'] = json.dumps(private_reuse[1],sort_keys=True).encode()
     signature = hashlib.sha256(b'cookie-handoff-build-1\0'+b''.join(inputs.values())).hexdigest()
     library = target/'libvmod_cookie_handoff.so'
@@ -105,8 +111,8 @@ def build():
             folder=Path(temporary)
             (folder/'cookie_handoff.c').write_bytes(inputs['cookie_handoff.c'])
             (folder/'delivery_continuation.c').write_bytes(inputs['delivery_continuation.c'])
-            for name in ('delivery_envelope.c','delivery_envelope.h','delivery_selection.c','delivery_guest_composition.c',
-                         'public_selection_registry.c','selection_digest.c','delivery_snapshot_backend.c','delivery_reuse.c',
+            for name in ('delivery_envelope.c','delivery_envelope.h','delivery_selection.c','delivery_guest_composition.c','delivery_public_seed_wire.c','delivery_public_seed_runtime.c',
+                         'public_selection_registry.c','selection_digest.c','delivery_snapshot_backend.c','delivery_reuse.c','delivery_request_stash.c',
                          'delivery_reuse_inputs.c','delivery_reuse_inputs.h','reuse_authority.c',
                          'delivery_mutation_wire.c','delivery_mutation_wire.h','delivery_public_projection_wire.c','mutation_backend.c',
                'delivery_reuse_wire.c','delivery_reuse_wire.h','delivery_reuse_metadata.c','delivery_reuse_runtime.c',
@@ -121,12 +127,14 @@ def build():
             (folder/'cookie_handoff.vcc').write_text(vcc,encoding='utf-8')
             (folder/'vmod_vcs_version.txt').write_text(signature+'\n')
             (folder/'config.h').write_text('#define PACKAGE_VERSION "'+signature+'"\n'+
-                ('#define UC_NATIVE_PRIVATE_REUSE 1\n' if private_reuse else ''))
+                ('#define UC_NATIVE_PRIVATE_REUSE 1\n' if private_reuse else '')+
+                ('#define UC_NATIVE_REQUEST_STASH 1\n' if private_reuse and private_reuse[5] else ''))
             if private_reuse:
                 (folder/'uc_engine_objhead.h').write_bytes(private_reuse[0])
                 (folder/'uc_engine_pool.h').write_bytes(private_reuse[2])
                 (folder/'uc_engine_counters.h').write_bytes(private_reuse[3])
                 (folder/'uc_engine_transport.h').write_bytes(private_reuse[4])
+                if private_reuse[5]: (folder/'uc_engine_req_stash.h').write_bytes(private_reuse[5])
             command('python3',tool,'cookie_handoff.vcc',cwd=folder)
             command('cc','-Wall','-Wextra','-Werror','-fPIC','-shared','-pthread',
                     '-I'+str(include),'-I.',*compression['compileFlags'],'cookie_handoff.c','delivery_envelope.c','vcc_if.c',

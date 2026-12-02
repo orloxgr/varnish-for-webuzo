@@ -8,6 +8,7 @@ sub wvw_http_control {
             return (synth(400, "Invalid soft-purge operation"));
         }
         if (req.http.X-UltraCache-Contract) { set req.http.X-WV-Control = "2"; }
+        cookie_handoff.public_seed_revoke(req.http.X-WV-Site, req.http.host);
         set req.http.X-WV-Soft-Purge = "1";
         call scp_key;
         return (hash);
@@ -30,6 +31,7 @@ sub wvw_http_control {
             call wvw_exact_http_purge;
         }
         if (req.http.X-UltraCache-Operation == "soft-purge") {
+            cookie_handoff.public_seed_revoke(req.http.X-WV-Site, req.http.host);
             set req.http.X-WV-Soft-Purge = "1";
             call scp_key;
             return (hash);
@@ -93,6 +95,7 @@ sub wvw_http_control {
         return (synth(403, "Cache invalidation host denied"));
     }
     if (req.http.X-WV-Ban-HTML == "1") {
+        cookie_handoff.public_seed_revoke(req.http.X-WV-Site, req.http.host);
         if (!std.ban("obj.http.X-WV-Site == " + req.http.X-WV-Site +
             " && obj.http.X-Cache-Object-Host == " + req.http.host +
             " && obj.http.Content-Type ~ ^text/html")) {
@@ -106,6 +109,7 @@ sub wvw_http_control {
             req.http.X-WV-Ban-Pattern !~ {"^\^.*\$$"}) {
             return (synth(400, "URL invalidation must be anchored"));
         }
+        cookie_handoff.public_seed_revoke(req.http.X-WV-Site, req.http.host);
         if (!std.ban("obj.http.X-WV-Site == " + req.http.X-WV-Site +
             " && obj.http.X-Cache-Object-Host == " + req.http.host +
             " && obj.http.X-Cache-Object-URL ~ " + req.http.X-WV-Ban-Pattern)) {
@@ -121,6 +125,7 @@ sub wvw_http_control {
 sub wvw_exact_http_purge {
     if (req.url ~ {"[[:space:]"\\]"}) { return (synth(400, "Invalid purge URL")); }
     call scp_key;
+    cookie_handoff.public_seed_revoke(req.http.X-WV-Site, req.http.host);
     if (!std.ban("obj.http.X-WV-Site == " + req.http.X-WV-Site +
         " && obj.http.X-Cache-Object-Host == " + req.http.host +
         " && obj.http.X-Cache-Object-URL == " + req.http.X-SCP-Key-URL)) {

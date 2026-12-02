@@ -41,6 +41,7 @@ void delivery_selection_free(struct delivery_public_selection *s) {
         while (h) { struct delivery_header *n = h->next; free(h->line); free(h); h = n; }
         free(s->manifest); free(s->target); delivery_public_parent_free(s->parent);
         delivery_free_fragments(s->fragments); delivery_free_fragments(s->public_includes); delivery_public_projection_free(s->resolved);
+        free(s->public_fragment_ticket); delivery_free_fragments(s->public_fragments);
         delivery_reuse_recipe_free(s->guest_inputs); free(s->guest_source_manifest); free(s);
     }
 }
@@ -223,7 +224,7 @@ static int selection_private_directive(const char *s) {
     return 0;
 }
 static int selection_reject(const char **reason, const char *value);
-static int selection_headers(struct reader *r, struct delivery_public_selection *s, const char **reason) {
+static int selection_headers_mode(struct reader *r, struct delivery_public_selection *s, const char **reason, unsigned temporary) {
     struct delivery_header **tail = &s->headers;
     if (!take(r,'[')) return 0;
     if (take(r,']')) return 1;
@@ -259,7 +260,7 @@ static int selection_headers(struct reader *r, struct delivery_public_selection 
          * Cache-Control/Pragma describe its browser policy; the selected
          * publication's remaining lifetime owns shared storage. An explicit
          * surrogate privacy refusal is still mandatory. */
-        if (selection_case(text.data,n,"surrogate-control") && selection_private_directive(value))
+        if (!temporary && selection_case(text.data,n,"surrogate-control") && selection_private_directive(value))
             return selection_reject(reason,"header-surrogate-control-private");
         if (selection_case(text.data,n,"vary")) {
             const char *p = value;
@@ -276,6 +277,9 @@ static int selection_headers(struct reader *r, struct delivery_public_selection 
         if (take(r,']')) return 1;
         if (!take(r,',')) return 0;
     }
+}
+static int selection_headers(struct reader *r, struct delivery_public_selection *s, const char **reason) {
+    return selection_headers_mode(r,s,reason,0);
 }
 static int selection_header_binding(struct delivery_public_selection *s) {
     struct delivery_header *h;
@@ -576,6 +580,8 @@ static int guest_public_mode(struct reader *r, const char *policy, const char *w
         else if (equal(key,"guestInputs")) bit = 4096;
         else if (equal(key,"resolvedPublic")) bit = 8192;
         else if (composition && equal(key,"publicIncludes")) bit = 16384;
+        else if (composition && equal(key,"publicFragmentPlan")) bit = 32768;
+        else if (composition && equal(key,"renderedPublicFragments")) bit = 65536;
         else goto invalid;
         if ((seen&bit) && bit != 4096) goto invalid;
         if ((seen&bit) && bit == 4096) inputs_duplicate = 1;
@@ -601,6 +607,35 @@ static int guest_public_mode(struct reader *r, const char *policy, const char *w
         else if (bit == 256) { if (!number(r,&count)) goto invalid; }
         else if (bit == 512) { if (!public_parent(r,&s->parent)) { selection_reject(reason,"guest-parent-grammar"); goto invalid; } }
         else if (bit == 16384) { if (!composition_includes(r,scope,&s->public_includes)) goto invalid; }
+        else if (bit == 32768) {
+            unsigned fields = 0;
+            if (!take(r,'{')) goto invalid;
+            for (;;) {
+                struct text field;
+                unsigned which;
+                uint64_t version;
+                if (!string(r,&field) || !take(r,':')) goto invalid;
+                which = equal(field,"version") ? 1 : equal(field,"ticket") ? 2 : 0;
+                if (!which || (fields&which)) goto invalid;
+                fields |= which;
+                if (which == 1) { if (!number(r,&version) || version != 1) goto invalid; }
+                else if (!guest_token(r,&s->public_fragment_ticket)) goto invalid;
+                if (take(r,'}')) break;
+                if (!take(r,',')) goto invalid;
+            }
+            if (fields != 3) goto invalid;
+        }
+        else if (bit == 65536) {
+            struct reader scan = *r;
+            size_t start = r->offset;
+            scan.buffer = malloc(r->length+1);
+            if (!scan.buffer) goto invalid;
+            memcpy(scan.buffer,r->buffer,r->length+1);
+            int valid = reuse_skip_value(&scan);
+            free(scan.buffer);
+            if (!valid || !delivery_public_fragments_parse(r->buffer+start,scan.offset-start,&s->public_fragments)) goto invalid;
+            r->offset = scan.offset;
+        }
         else if (bit == 8192) {
             if (!selection_public_projection(r,&s->resolved)) goto invalid;
         }
@@ -621,7 +656,8 @@ static int guest_public_mode(struct reader *r, const char *policy, const char *w
         if (take(r,'}')) break;
         if (!take(r,',')) goto invalid;
     }
-    if ((seen & ~(4096U|8192U|16384U)) != 4095 || (!!(seen&16384) != !!composition)) { selection_reject(reason,"guest-required-fields"); goto invalid; }
+    if ((seen & ~(4096U|8192U|16384U|32768U|65536U)) != 4095 || (!!(seen&16384) != !!composition) ||
+        (!!(seen&32768) != !!(seen&65536))) { selection_reject(reason,"guest-required-fields"); goto invalid; }
     if (!guest_headers(s,reason)) goto invalid;
     if (!delivery_selection_digest(s->parent->body,s->parent->length,digest) || strcmp(digest,s->parent->generation)) {
         selection_reject(reason,"guest-body-digest"); goto invalid;

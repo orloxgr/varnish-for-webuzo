@@ -15,6 +15,9 @@ struct delivery_fragment {
     uint64_t occurrences; /* exact authenticated renderer coverage */
     double cache_deadline; /* optional actual absolute body deadline, never slid */
     unsigned cache_anonymous; /* explicit schema2 anonymous identity; dependencies are separate */
+    unsigned public_seed; /* typed public operation, never an anonymous private claim */
+    char generation[65];
+    struct delivery_header *headers;
 };
 struct delivery_public_parent {
     char generation[65];
@@ -69,7 +72,10 @@ struct delivery_public_selection {
     char guest_source_generation[65];
     unsigned guest_composition; /* verified public ESI boundaries, never COMPLETE */
     struct delivery_fragment *public_includes; /* literal retained URL/occurrence coverage */
+    char *public_fragment_ticket;
+    struct delivery_fragment *public_fragments;
 };
+int delivery_public_fragments_parse(const char *, size_t, struct delivery_fragment **);
 enum delivery_projected_role {
     DELIVERY_PROJECTED_PERSONAL, DELIVERY_PROJECTED_PARENT, DELIVERY_PROJECTED_RESOLVER
 };

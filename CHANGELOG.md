@@ -5,6 +5,20 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.38 — 2026-12-02
+
+- Fill public fragment cache objects from the compatible UltraCache application's
+  original rendering and batch only missing public dependencies on later visits.
+  Preserve ordinary public object keys, independent freshness and scoped purges.
+- Fence pending publications against real invalidation and retry the current
+  selection once; retain explicit conflict reporting for a second invalidation.
+- Support finite larger fragment plans with request-owned native storage and
+  clean HTTP connection reuse, without raising global Varnish limits.
+- Assign the Webuzo origin credential directly to backend requests, avoiding
+  repeated frontend workspace copies during fragment dispatch.
+- Preserve Basic behavior, private fragment isolation and older application
+  negotiation. Negotiate the public seed protocol with compatible UltraCache.
+
 ## 0.13.37 — 2026-12-01
 
 - Negotiate typed public ESI guest compositions with compatible UltraCache

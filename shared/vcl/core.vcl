@@ -1,6 +1,7 @@
 # Shared core policy. GPL-3.0-or-later.
 
 sub scp_init {
+    cookie_handoff.request_storage_ingress();
     unset req.http.X-UltraCache-Delivery-Inline-Selection-Version;
     unset req.http.X-UltraCache-VCL-Public-Selection-Inline-Version;
     unset req.http.X-SCP-Parent-Disabled;
@@ -53,6 +54,7 @@ sub scp_init {
     unset req.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset req.http.X-UltraCache-VCL-Guest-Publication-Version;
     unset req.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
+    unset req.http.X-UltraCache-VCL-Fragment-Public-Seed-Version;
     unset req.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset req.http.X-UltraCache-Guest-Publication;
     unset req.http.X-UltraCache-Guest-Composition;
@@ -85,6 +87,7 @@ sub scp_init {
     unset req.http.X-UltraCache-Delivery-Reuse-Version;
     if (req.method != "PURGE" || req.url != "/__ultracache-vcl-contract-v2") {
         unset req.http.X-UltraCache-Fragment-Delivery-Version;
+        unset req.http.X-UltraCache-Fragment-Public-Seed-Version;
         unset req.http.X-UltraCache-Fragment-Delivery-Route;
         unset req.http.X-UltraCache-Fragment-Caching-Enabled;
         unset req.http.X-UltraCache-Fragment-Delivery-Request-Digest;
@@ -217,7 +220,7 @@ sub scp_recv {
     # Browser revalidation does not decide the server-side cache action.
     # The signed/shaped raw session-source operation above remains separate.
     std.collect(req.http.Cache-Control);
-    if (req.url ~ "[?]") { set req.http.X-SCP-Query = regsub(req.url, "^[^?]*[?]", ""); }
+    if (!cookie_handoff.request_query() && req.url ~ "[?]") { set req.http.X-SCP-Query = regsub(req.url, "^[^?]*[?]", ""); }
     if (req.http.X-SCP-Profile == "ultracache") { call scp_guest_issuer_recv; }
     if (req.http.X-SCP-Profile == "ultracache") { call scp_ultracache_recv; }
     call scp_common_recv;
@@ -226,12 +229,22 @@ sub scp_recv {
     }
 }
 sub scp_pass {
+    if (cookie_handoff.public_seed_probe()) { return (synth(204,"Public dependency missing")); }
     if (req.esi_level == 0 && req.http.X-SCP-Profile == "ultracache" && cookie_handoff.delivery_guard()) {
         return (synth(503, "Prepared parent unavailable"));
     }
     set req.http.X-SCP-Pass = "1";
 }
 sub scp_hit {
+    if (!cookie_handoff.public_seed_hit(req.http.X-SCP-Site,req.http.host,obj.http.X-SCP-Public-Fill)) {
+        set req.http.X-SCP-Public-Seed-State = cookie_handoff.public_seed_repair();
+        if (req.http.X-SCP-Public-Seed-State == "1") { return (restart); }
+        if (req.http.X-SCP-Public-Seed-State == "2") { return (synth(204,"Public dependency missing")); }
+        if (req.http.X-SCP-Public-Seed-State == "-2") { return (synth(409,"Public selection changed repeatedly")); }
+        if (req.http.X-SCP-Public-Seed-State == "-1") { return (synth(503,"Public dependency changed during refill")); }
+        unset req.http.X-SCP-Public-Seed-State;
+        return (pass);
+    }
     # A non-document Accept value cannot expose a retained HTML parent while
     # delivery is OFF. Non-HTML objects keep their existing cache behavior.
     if (req.http.X-SCP-Parent-Disabled == "1" && obj.http.Content-Type ~ "(?i)^(text/html|application/xhtml[+]xml)(?:;|$)") {
@@ -267,6 +280,7 @@ sub scp_backend_fetch {
     unset bereq.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset bereq.http.X-UltraCache-VCL-Guest-Publication-Version;
     unset bereq.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
+    unset bereq.http.X-UltraCache-VCL-Fragment-Public-Seed-Version;
     unset bereq.http.X-UltraCache-VCL-Guest-Inputs-Version;
     unset bereq.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset bereq.http.X-UltraCache-Guest-Publication;
@@ -448,6 +462,7 @@ sub scp_backend_response {
     unset beresp.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset beresp.http.X-UltraCache-VCL-Guest-Publication-Version;
     unset beresp.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
+    unset beresp.http.X-UltraCache-VCL-Fragment-Public-Seed-Version;
     unset beresp.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset beresp.http.X-UltraCache-VCL-Publication-Reselect-Version;
     unset beresp.http.X-UltraCache-Delivery-Conflict-Version;
@@ -461,6 +476,7 @@ sub scp_backend_response {
     call scp_response_variants;
 }
 sub scp_deliver {
+    call scp_public_seed_deliver;
     call scp_fragment_deliver;
     if (cookie_handoff.guest_shared_pending() && !cookie_handoff.guest_result()) {
         if (cookie_handoff.guest_fallback()) { return (restart); }
@@ -468,6 +484,7 @@ sub scp_deliver {
     }
     unset resp.http.X-UltraCache-VCL-Guest-Inputs-Version;
     unset resp.http.X-SCP-Warm-Projection-Supported;
+    unset resp.http.X-SCP-Public-Fill;
     unset resp.http.X-UltraCache-Warm-Projection;
     unset resp.http.X-UltraCache-Warm-Projection-Authorization;
     unset resp.http.X-UltraCache-Warm-Delivery;
@@ -483,6 +500,7 @@ sub scp_deliver {
     unset resp.http.X-UltraCache-Delivery-Guest-Publication-Policy;
     unset resp.http.X-UltraCache-VCL-Guest-Publication-Version;
     unset resp.http.X-UltraCache-VCL-Guest-Public-ESI-Version;
+    unset resp.http.X-UltraCache-VCL-Fragment-Public-Seed-Version;
     unset resp.http.X-UltraCache-VCL-Guest-Publication-Policy;
     unset resp.http.X-UltraCache-VCL-Publication-Reselect-Version;
     unset resp.http.X-UltraCache-Delivery-Conflict-Version;

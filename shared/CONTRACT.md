@@ -524,6 +524,12 @@ is required separately from native mock transport tests.
 
 ### Registered cold public selection
 
+The optional [public fragment seed v1](PUBLIC-FRAGMENT-SEED.md) extension reuses
+qualified public output from the cold guest bootstrap and batches missing public
+children of a hot guest parent. It fills ordinary public GET objects, with
+request-owned TTL0 replay and invalidation-fenced native admission. Existing
+private/adaptive operations and unnegotiated applications keep their contracts.
+
 Registered non-resolver applications prepare only an eligible actual MISS. Plain
 warm HITs retain zero backend work; parents with private slots retain one bound
 prepare per visit. See `COLD-PUBLIC-SELECTION.md` for lookup keys, scope and

@@ -30,6 +30,13 @@ sub scp_fragment_recv {
 
 # Validate before any metadata/lifecycle mutation in selection registration.
 sub scp_fragment_validate {
+    std.collect(req.http.X-UltraCache-Fragment-Public-Seed-Version);
+    if (req.http.X-UltraCache-Fragment-Public-Seed-Version &&
+        (req.http.X-UltraCache-Fragment-Public-Seed-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version != "1" ||
+         !cookie_handoff.fragment_declaration(req.http.X-UltraCache-Public-Selection-Scope))) {
+        return (synth(400,"Invalid public fragment seed declaration"));
+    }
     if (req.http.X-UltraCache-Fragment-Reuse && req.http.X-UltraCache-Fragment-Reuse != "native-v1") {
         return (synth(400,"Invalid fragment reuse declaration"));
     }
@@ -65,6 +72,7 @@ sub scp_fragment_negotiate {
 }
 
 sub scp_fragment_capabilities {
+    unset resp.http.X-UltraCache-VCL-Fragment-Public-Seed-Version;
     unset resp.http.X-UltraCache-VCL-Fragment-Reuse;
     unset resp.http.X-UltraCache-VCL-Fragment-Subset;
     unset resp.http.X-UltraCache-VCL-Fragment-Batch-Compression;
@@ -76,6 +84,9 @@ sub scp_fragment_capabilities {
         set resp.http.X-UltraCache-VCL-Fragment-Delivery-Route = cookie_handoff.fragment_route(
             req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope);
         if (resp.http.X-UltraCache-VCL-Fragment-Delivery-Route ~ "^/") {
+            if (cookie_handoff.public_seed_available(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+                set resp.http.X-UltraCache-VCL-Fragment-Public-Seed-Version = "1";
+            }
             set resp.http.X-UltraCache-VCL-Fragment-Reuse = "native-v1";
             set resp.http.X-UltraCache-VCL-Fragment-Subset = "indices-v1";
             set resp.http.X-UltraCache-VCL-Fragment-Batch-Compression = "deflate-v1";
@@ -102,4 +113,12 @@ sub scp_fragment_deliver {
     }
     if (req.http.X-SCP-Fragment-State == "-1") { return (synth(503,"Fragment operation unavailable")); }
     unset req.http.X-SCP-Fragment-State;
+}
+
+sub scp_public_seed_deliver {
+    set req.http.X-SCP-Public-Seed-State = cookie_handoff.public_seed_deliver();
+    if (req.http.X-SCP-Public-Seed-State == "1") { return (restart); }
+    if (req.http.X-SCP-Public-Seed-State == "-2") { return (synth(409,"Public fragment state conflict")); }
+    if (req.http.X-SCP-Public-Seed-State == "-1") { return (synth(503,"Public fragment continuation failed")); }
+    unset req.http.X-SCP-Public-Seed-State;
 }

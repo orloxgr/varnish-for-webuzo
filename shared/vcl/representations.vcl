@@ -24,13 +24,17 @@ sub scp_cookie_hash {
 }
 
 sub scp_key {
+    if (cookie_handoff.request_key_restore()) { return; }
     set req.http.X-SCP-Key-URL = req.url;
     call scp_normalize_key_copy;
+    cookie_handoff.request_key_capture();
 }
 # Both cache lookup and the private issuer use this one existing tracking rule.
 # Only the supplied native-owned copy changes; req.url is never rewritten.
 sub scp_normalize_key_copy {
-    if (req.http.X-SCP-Key-URL ~ "[?]") {
+    # Split/copy only when this query actually contains a tracking field.
+    # Ordinary signed fragment queries keep their exact canonical URL bytes.
+    if (req.http.X-SCP-Key-URL ~ "(?i)[?]([^&]*&)*(utm_[a-z0-9_]+|gclid|dclid|fbclid|msclkid|gbraid|wbraid|igshid)=") {
         set req.http.X-SCP-Key-Path = regsub(req.http.X-SCP-Key-URL, "[?].*$", "");
         set req.http.X-SCP-Key-Query = regsub(req.http.X-SCP-Key-URL, "^[^?]*[?]", "");
         if (req.http.X-SCP-Key-Query ~ "(?i)(^|&)(utm_[a-z0-9_]+|gclid|dclid|fbclid|msclkid|gbraid|wbraid|igshid)=") {

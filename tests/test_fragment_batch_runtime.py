@@ -162,7 +162,9 @@ class NativeFragmentBatch(unittest.TestCase):
             self.assertEqual(seen, [(uri, 'fragment-prepare', '_fbp=actual')])
 
     def test_positive_objects_use_normal_storage_without_restart_count_cliff(self):
-        value, wire, uri = self.batch(7)
+        import http.client
+        count=12
+        value, wire, uri = self.batch(count)
         state = {'context': None, 'prepares': 0, 'renders': 0, 'lookups': []}
         keys = {item['url']: hashlib.sha256(item['url'].encode()).hexdigest() for item in value['fragments']}
         def origin(path, headers):
@@ -187,18 +189,26 @@ class NativeFragmentBatch(unittest.TestCase):
             return self.response(headers, wire, rows, authority=grant)
         with proxy('ultracache', origin, daemon_parameters=('vsl_mask=+Debug',)) as get:
             self.register(get); state['context'] = self.ready(get)
-            first = get(uri)
+            connection=http.client.HTTPConnection(*get.endpoint,timeout=15)
+            self.addCleanup(connection.close)
+            def same_connection():
+                connection.request('GET',uri,headers=get.request_headers)
+                response=connection.getresponse();body=response.read().decode()
+                self.assertIsNotNone(connection.sock,'Must reuse HTTP/1 session, not reconnect')
+                return (response.status,response.getheaders(),body),connection.sock.getsockname()
+            first,session = same_connection()
             if first[0] != 200:
                 trace = subprocess.run(['varnishlog', '-n', str(get.instance), '-d', '-g', 'request',
                     '-i', 'VCL_call,VCL_return,VCL_Error,Error,FetchError,RespStatus,BerespStatus,BerespReason,VCL_Log,TTL,Debug'],
                     capture_output=True, text=True, timeout=10)
                 self.fail(str(first)+'\n'+trace.stdout+trace.stderr)
-            self.assertEqual(state['renders'], 7)
-            second = get(uri)
+            self.assertEqual(state['renders'], count)
+            second,next_session = same_connection()
+            self.assertEqual(next_session,session)
             self.assertEqual(second[0], 200, second)
             self.assertEqual(json.loads(second[2]), json.loads(first[2]))
-            self.assertEqual((state['prepares'], state['renders']), (2, 7))
-            self.assertEqual(state['lookups'], [404]*7+[200]*7)
+            self.assertEqual((state['prepares'], state['renders']), (2, count))
+            self.assertEqual(state['lookups'], [404]*count+[200]*count)
 
     def test_esi_and_ajax_fill_and_reuse_the_same_individual_objects_both_directions(self):
         value, wire, uri = self.batch()
