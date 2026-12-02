@@ -76,9 +76,9 @@ class SeedApplication(CompositionApplication):
             callback()
         return json.dumps(value),response
 
-def large_application(padding=0):
-    urls=['/?ultracache_esi='+base64.urlsafe_b64encode(('public-'+str(i)+'x'*padding).encode()).decode().rstrip('=')+'.'+'a'*64
-          for i in range(12)]
+def large_application(padding=0,count=12,explicit_scope=False):
+    urls=['/?ultracache_esi='+base64.urlsafe_b64encode(('public-'+str(i)+'x'*padding).encode()).decode().rstrip('=')+'.'+'a'*64+
+          ('&esi_scope=public' if explicit_scope else '') for i in range(count)]
     class Larger(SeedApplication):
         def __init__(self):
             super().__init__();self.children.update({url:0 for url in urls})
@@ -86,7 +86,7 @@ def large_application(padding=0):
             if path in self.children or 'ultracache_fragment_delivery=' in path: return super().__call__(path,headers)
             raw,response=super().__call__(path,headers)
             value=json.loads(raw);guest=value['inlineSelection']['guestComposition']
-            body=('<html>'+''.join('<esi:include src="'+url+'" />' for url in urls)+'</html>').encode()
+            body=('<html>'+''.join('<esi:include src="'+url.replace('&','&amp;')+'" />' for url in urls)+'</html>').encode()
             guest['publicParent'].update(bodyBase64=base64.b64encode(body).decode(),generation=hashlib.sha256(body).hexdigest())
             guest['resolvedOccurrences']=len(urls)+3
             guest['publicIncludes']=[dict(url=url,occurrences=1) for url in sorted(urls)]
@@ -484,14 +484,80 @@ class PublicSeedRuntime(unittest.TestCase):
             finally:released.set();client.close()
 
     def test_larger_finite_public_plan_has_no_default_restart_count_cliff(self):
+        self.large_public_delivery()
+
+    def test_thirty_two_public_fragments_and_browser_negotiation_fit_request_workspace(self):
+        self.large_public_delivery(count=32,padding=100,explicit_scope=True)
+
+    def test_sixty_four_public_fragments_and_browser_negotiation_fit_request_workspace(self):
+        self.large_public_delivery(count=64,padding=100,explicit_scope=True)
+
+    def test_request_metadata_reuse_requires_exact_negotiation_and_query_inputs(self):
+        checks=r'''
+  if (req.url == "/metadata-proof") {
+    set req.http.Accept = "TEXT/HTML;q=1.0";
+    set req.http.Accept-Language = "EN-us;q=1.0,en;q=0.50";
+    call scp_representation_recv;
+    if (req.http.X-SCP-Vary-Accept != "text/html" || req.http.X-SCP-Vary-Accept-Language != "en-us,en;q=0.5" ||
+        !cookie_handoff.request_representations_restore()) { return (synth(590)); }
+    set req.http.Accept = "application/json";
+    unset req.http.Accept-Language;
+    if (cookie_handoff.request_representations_restore()) { return (synth(591)); }
+    unset req.http.X-SCP-Vary-Accept;
+    unset req.http.X-SCP-Vary-Accept-Language;
+    call scp_representation_recv;
+    if (req.http.X-SCP-Vary-Accept != "application/json" || req.http.X-SCP-Vary-Accept-Language ||
+        !cookie_handoff.request_representations_restore()) { return (synth(592)); }
+    unset req.http.Accept;
+    if (cookie_handoff.request_representations_restore()) { return (synth(593)); }
+    unset req.http.X-SCP-Vary-Accept;
+    call scp_representation_recv;
+    if (req.http.X-SCP-Vary-Accept || !cookie_handoff.request_representations_restore()) { return (synth(594)); }
+    set req.http.Accept = "";
+    if (cookie_handoff.request_representations_restore()) { return (synth(584)); }
+    call scp_representation_recv;
+    if (!cookie_handoff.request_representations_restore()) { return (synth(583)); }
+    set req.http.X-SCP-Query = "value=%2f";
+    call scp_cms_normalize;
+    if (req.http.X-SCP-CMS-Query != "value=/" || !cookie_handoff.request_cms_restore()) { return (synth(595)); }
+    set req.http.X-SCP-Query = "value=%41";
+    if (cookie_handoff.request_cms_restore()) { return (synth(596)); }
+    call scp_cms_normalize;
+    if (req.http.X-SCP-CMS-Query != "value=A" || !cookie_handoff.request_cms_restore()) { return (synth(597)); }
+    unset req.http.X-SCP-Query;
+    if (cookie_handoff.request_cms_restore()) { return (synth(598)); }
+    call scp_cms_normalize;
+    if (req.http.X-SCP-CMS-Query || !cookie_handoff.request_cms_restore()) { return (synth(599)); }
+    set req.http.X-SCP-Query = "";
+    if (cookie_handoff.request_cms_restore()) { return (synth(582)); }
+    call scp_cms_normalize;
+    if (!cookie_handoff.request_cms_restore()) { return (synth(581)); }
+    if (!cookie_handoff.request_header("X-Test-Stable","one") || req.http.X-Test-Stable != "one" ||
+        !cookie_handoff.request_header("X-Test-Stable","two") || req.http.X-Test-Stable != "two" ||
+        !cookie_handoff.request_header("X-Test-Stable","one") || req.http.X-Test-Stable != "one") { return (synth(589)); }
+    return (synth(200,"Metadata checked"));
+  }
+'''
+        def transformed(source):
+            start=source.index('sub vcl_recv {')
+            return source[:start]+source[start:].replace('call scp_selection_context;',checks+'\n  call scp_selection_context;',1)
+        with proxy('ultracache',lambda p,h:('ordinary',fields(0)),transform=transformed) as get:
+            self.assertEqual(get('/metadata-proof')[0],200)
+
+    def large_public_delivery(self,count=12,padding=600,explicit_scope=False):
         import http.client
-        app,urls=large_application(600)
+        app,urls=large_application(padding,count,explicit_scope)
         with proxy('ultracache',app,management=True) as get:
             self.declare(get)
             connection=http.client.HTTPConnection(*get.endpoint,timeout=15)
             def same_connection():
-                connection.request('GET','/seed-many',headers=get.request_headers)
+                connection.request('GET','/seed-many',headers=dict(get.request_headers,**{
+                    'Accept':'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                    'Accept-Language':'en-US,en;q=0.9'}))
                 response=connection.getresponse();body=response.read().decode()
+                if response.status!=200 and os.environ.get('OWNED_ASSESSMENT_OUTPUT'):
+                    log=subprocess.run(['varnishlog','-n',str(get.instance),'-d','-g','request'],capture_output=True,text=True)
+                    Path(os.environ['OWNED_ASSESSMENT_OUTPUT'],'public-many-'+str(count)+'.log').write_text(log.stdout+log.stderr)
                 self.assertEqual(response.status,200,body)
                 self.assertIsNotNone(connection.sock,'Must reuse HTTP/1 session, not reconnect')
                 return body,connection.sock.getsockname()

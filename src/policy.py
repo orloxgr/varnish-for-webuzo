@@ -15,6 +15,10 @@ import connections
 
 def quoted(value):return json.dumps(value,ensure_ascii=False)
 
+def header_assignment(name,value):
+    return ('if (!cookie_handoff.request_header('+quoted(name)+','+value+')) { '
+            'set req.http.'+name+' = '+value+'; }')
+
 def paths(value):
     return cms_routes.literal_prefixes(value)
 
@@ -92,7 +96,7 @@ sub vcl_recv {
    unset req.http.X-UltraCache-ESI-Shared-Parent;
  }
  set req.http.host = std.tolower(regsub(req.http.host, ":[0-9]+$", ""));
- if (req.http.X-Forwarded-Proto != "https") { set req.http.X-Forwarded-Proto = "http"; }
+ if (req.http.X-Forwarded-Proto != "https") { if (!cookie_handoff.request_header("X-Forwarded-Proto","http")) { set req.http.X-Forwarded-Proto = "http"; } }
 ''']
     names=set()
     for site in sorted(sites.values(),key=lambda s:s['id']):
@@ -106,12 +110,12 @@ sub vcl_recv {
         profile=profiles.selected(site)
         override=aggressive.settings(site)
         cookie_contract=cookie_bridge.cookie_control.cache_contract(site.get('cookie_integration'),site['domain'],site['names'],config.get('cookie_policies'),site.get('cookie_policies'),profile)
-        text.append(' if ('+cond+') {\n set req.http.X-WV-Site = '+quoted(site['id'])+';\n'+
-            ' set req.http.X-WV-Profile = '+quoted(profile)+';\n set req.http.X-SCP-Profile = '+quoted(profile)+';\n'+
-            ' set req.http.X-SCP-Site = '+quoted(site['id'])+';\n'+
-            (' set req.http.X-SCP-Aggressive = "1"; set req.http.X-SCP-Aggressive-TTL = '+quoted(str(override['aggressive_ttl']))+';\n' if override['aggressive'] else '')+
-            (' set req.http.X-SCP-Cookie-Contract = '+quoted(cookie_contract)+';\n' if cookie_contract else '')+
-            (' set req.http.X-WV-Disabled = "1";\n' if not site.get('enabled') else '')+
+        text.append(' if ('+cond+') {\n '+header_assignment('X-WV-Site',quoted(site['id']))+'\n'+
+            ' '+header_assignment('X-WV-Profile',quoted(profile))+'\n '+header_assignment('X-SCP-Profile',quoted(profile))+'\n'+
+            ' '+header_assignment('X-SCP-Site',quoted(site['id']))+'\n'+
+            (' '+header_assignment('X-SCP-Aggressive','"1"')+' '+header_assignment('X-SCP-Aggressive-TTL',quoted(str(override['aggressive_ttl'])))+'\n' if override['aggressive'] else '')+
+            (' '+header_assignment('X-SCP-Cookie-Contract',quoted(cookie_contract))+'\n' if cookie_contract else '')+
+            (' '+header_assignment('X-WV-Disabled','"1"')+'\n' if not site.get('enabled') else '')+
             ' if (req.method == "HEAD" && req.http.X-WV-Control-Discovery == "1" && local.socket == "public") { return (synth(405, "HTTP cache control endpoint")); }\n'+
             ' if (req.method == "PURGE" || req.method == "BAN" || req.method == "UC-PRIVATE-GET") {\n'+
             ' if (req.http.X-WV-Disabled || req.esi_level > 0 || local.socket != "public" || (req.http.X-Webuzo-Varnish-Token != '+quoted(site['token'])+' &&\n'+
@@ -125,7 +129,7 @@ sub vcl_recv {
  if (!req.http.X-WV-Site) { return (synth(421)); }
  if (req.esi_level > 0) {
    if (req_top.http.X-WV-Site != req.http.X-WV-Site || req_top.http.X-WV-Profile != "ultracache") { return (synth(403)); }
-   set req.http.X-Forwarded-Proto = req_top.http.X-Forwarded-Proto;
+   if (!cookie_handoff.request_header("X-Forwarded-Proto",req_top.http.X-Forwarded-Proto)) { set req.http.X-Forwarded-Proto = req_top.http.X-Forwarded-Proto; }
  } else if (req.http.X-WV-Gateway != '''+quoted(gateway)+''') {
    # Initial requests still require the forwarder secret. A restart can use
    # only the SAME native-owned phase/site/host/URI proof, never client flags
@@ -148,8 +152,8 @@ sub vcl_recv {
  unset req.http.CF-Visitor;
  unset req.http.Forwarded;
  if (req.http.X-Forwarded-Proto == "https") { set req.backend_hint = secure; }
- else { set req.http.X-Forwarded-Proto = "http"; set req.backend_hint = plain; }
- set req.http.X-Forwarded-For = req.http.X-Real-IP;
+ else { if (!cookie_handoff.request_header("X-Forwarded-Proto","http")) { set req.http.X-Forwarded-Proto = "http"; } set req.backend_hint = plain; }
+ if (!cookie_handoff.request_header("X-Forwarded-For",req.http.X-Real-IP)) { set req.http.X-Forwarded-For = req.http.X-Real-IP; }
  if (req.http.X-WV-Profile == "ultracache") { cookie_handoff.request_storage_managed(); }
  call scp_selection_context;
  std.collect(req.http.Cookie, "; ");

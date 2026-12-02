@@ -154,8 +154,10 @@ def compile_recv(value):
 
 def normalization_vcl():
     """Decode ASCII escapes for matching only; never modify the actual request."""
-    code = ['sub scp_cms_normalize {', 'set req.http.X-SCP-CMS-Path = regsub(req.url, "[?].*$", "");',
-            'set req.http.X-SCP-CMS-Query = req.http.X-SCP-Query;']
+    code = ['sub scp_cms_normalize {', 'if (cookie_handoff.request_cms_restore()) { return; }',
+            'if (!cookie_handoff.request_cms_input()) {',
+            'set req.http.X-SCP-CMS-Path = regsub(req.url, "[?].*$", "");',
+            'set req.http.X-SCP-CMS-Query = req.http.X-SCP-Query;', '}']
     for header in ('Path', 'Query'):
         code.append('if (req.http.X-SCP-CMS-' + header + ' ~ "%[0-9a-fA-F]{2}") {')
         # Decode %25 last: one decoding pass, including escaped path separators.
@@ -165,5 +167,5 @@ def normalization_vcl():
                 continue
             code.append('set req.http.X-SCP-CMS-' + header + ' = regsuball(req.http.X-SCP-CMS-' + header + ', "(?i)%' + format(number, '02x') + '", ' + _quote(char) + ');')
         code.append('}')
-    code.append('}')
+    code.extend(['cookie_handoff.request_cms_capture();', '}'])
     return '\n'.join(code)

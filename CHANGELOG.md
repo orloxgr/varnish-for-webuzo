@@ -5,6 +5,15 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.40 — 2026-12-02
+
+- Reuse request-owned normalization and immutable header bytes during large
+  public fragment plans, preventing repeated frontend workspace consumption.
+- Preserve the existing VCL normalization rules, exact negotiation/query inputs,
+  fresh routing decisions, ordinary object keys and public purge behavior.
+- Keep unsupported-engine and allocation-failure fallbacks, request cleanup and
+  HTTP connection reuse. No global workspace increase or fragment count cap.
+
 ## 0.13.39 — 2026-12-02
 
 - Keep public fragment fills independent of unrelated private-tag bookkeeping.

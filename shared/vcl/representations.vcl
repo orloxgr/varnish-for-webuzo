@@ -25,7 +25,7 @@ sub scp_cookie_hash {
 
 sub scp_key {
     if (cookie_handoff.request_key_restore()) { return; }
-    set req.http.X-SCP-Key-URL = req.url;
+    if (!cookie_handoff.request_key_input()) { set req.http.X-SCP-Key-URL = req.url; }
     call scp_normalize_key_copy;
     cookie_handoff.request_key_capture();
 }
@@ -111,6 +111,8 @@ sub scp_normalize_quality {
 }
 sub scp_representation_recv {
     std.collect(req.http.Accept);
+    std.collect(req.http.Accept-Language);
+    if (cookie_handoff.request_representations_restore()) { return; }
     if (req.http.Accept) { set req.http.X-SCP-Vary-Accept = req.http.Accept; }
     if (req.http.Accept && req.http.Accept !~ {"["]"}) {
         set req.http.X-SCP-Vary-Accept = regsuball(req.http.X-SCP-Vary-Accept, "[[:blank:]]*,[[:blank:]]*", ",");
@@ -137,4 +139,5 @@ sub scp_representation_recv {
         }
         unset req.http.X-SCP-Normalize-Value;
     }
+    cookie_handoff.request_representations_capture();
 }

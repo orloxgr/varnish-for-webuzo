@@ -11,7 +11,7 @@ def compile_rules(groups,site_header,credentials=None):
     for rules,identities in groups.items():
         digest=hashlib.sha256(rules.encode('utf-8')).hexdigest()
         condition=' || '.join('req.http.'+site_header+' == '+json.dumps(identity) for identity in identities)
-        support=''.join('if (req.http.'+site_header+' == '+json.dumps(identity)+') { set req.http.X-SCP-Warm-Projection-Supported = "1"; }\n'
+        support=''.join('if (req.http.'+site_header+' == '+json.dumps(identity)+') { if (!cookie_handoff.request_header("X-SCP-Warm-Projection-Supported","1")) { set req.http.X-SCP-Warm-Projection-Supported = "1"; } }\n'
             for identity in identities if identity in credentials)
         warm=''.join('if (req.http.'+site_header+' == '+json.dumps(identity)+') {\n'
             'if (!cookie_handoff.guest_warm_parent(req.http.X-SCP-Site,"'+digest+'",'+json.dumps(credentials[identity])+',{"'+rules+'"})) {\n'
@@ -19,7 +19,7 @@ def compile_rules(groups,site_header,credentials=None):
             for identity in identities if identity in credentials)
         result.append('if ('+condition+') {\n'
             +support+
-            'set req.http.X-SCP-Selection-Native-Policy = "'+digest+'";\n'
+            'if (!cookie_handoff.request_header("X-SCP-Selection-Native-Policy","'+digest+'")) { set req.http.X-SCP-Selection-Native-Policy = "'+digest+'"; }\n'
             'if (req.http.X-SCP-Selection-Operation == "begin" || req.http.X-SCP-Selection-Operation == "cold-begin" || req.http.X-SCP-Selection-Operation == "reselect") {\n'
             +warm+
             'cookie_handoff.guest_select(req.http.X-SCP-Site,"'+digest+'",{"'+rules+'"});\n'

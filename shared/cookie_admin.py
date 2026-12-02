@@ -412,12 +412,12 @@ def _compile_rules(rules, *, initialize=True, finish=True, chain_defaults=False)
     # to duplicate that entire value on every append and continuation restart.
     if any(rule['action'] not in ('shared', 'variant', 'private') for rule in rules):
         raise CookieChoiceError('Cookie compilation requires concrete actions')
-    code = ['set req.http.X-SCP-Admin-Applied = "1";', 'set req.http.X-SCP-Admin-Remaining = req.http.Cookie;', 'unset req.http.X-SCP-Admin-Variant;', 'cookie_handoff.cookie_variant_begin();'] if initialize else []
+    code = ['if (!cookie_handoff.request_header("X-SCP-Admin-Applied","1")) { set req.http.X-SCP-Admin-Applied = "1"; }', 'set req.http.X-SCP-Admin-Remaining = req.http.Cookie;', 'unset req.http.X-SCP-Admin-Variant;', 'cookie_handoff.cookie_variant_begin();'] if initialize else []
     # Public responses also need downstream variation when an absent cookie
     # would turn the same URL into a private request. Otherwise an outer cache
     # can answer before the request reaches our private guard.
     if any(rule['action'] in ('variant','private') for rule in rules):
-        code.append('set req.http.X-SCP-Admin-Has-Variant = "1";')
+        code.append('if (!cookie_handoff.request_header("X-SCP-Admin-Has-Variant","1")) { set req.http.X-SCP-Admin-Has-Variant = "1"; }')
     # Compile bundled exact names and prefixes as disjoint action groups.
     # A broader prefix excludes more-specific selectors with another action;
     # this retains precedence without hundreds of repeated VCL blocks.

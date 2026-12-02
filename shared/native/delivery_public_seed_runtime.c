@@ -249,7 +249,7 @@ static int public_seed_recv(VRT_CTX, struct continuation *d) {
     if (s->phase == PS_BATCH_QUEUED) {
         VRT_l_req_hash_ignore_busy(ctx,0);
         delivery_request_url(ctx,s->operation);
-        http_ForceHeader(ctx->http_req,h_key,d->request_id);
+        if (!vmod_request_header(ctx,"X-SCP-Cookie-Handoff",d->request_id)) http_ForceHeader(ctx->http_req,h_key,d->request_id);
         http_Unset(ctx->http_req,H_Cookie); http_Unset(ctx->http_req,H_Authorization); http_Unset(ctx->http_req,H_Accept_Encoding);
         s->phase = PS_BATCH; d->phase = D_PREPARE; d->complete = d->sent = 0;
         return WS_Overflowed(ctx->ws) ? -1 : 1;
@@ -262,7 +262,7 @@ static int public_seed_recv(VRT_CTX, struct continuation *d) {
     const char *query = strchr(url,'?');
     http_Unset(ctx->http_req,HDR("X-SCP-Query"));
     if (!vmod_request_query(ctx) && query) http_ForceHeader(ctx->http_req,HDR("X-SCP-Query"),query+1);
-    http_ForceHeader(ctx->http_req,h_key,d->request_id);
+    if (!vmod_request_header(ctx,"X-SCP-Cookie-Handoff",d->request_id)) http_ForceHeader(ctx->http_req,h_key,d->request_id);
     http_Unset(ctx->http_req,H_Cookie); http_Unset(ctx->http_req,H_Authorization); http_Unset(ctx->http_req,h_private_key);
     for (unsigned i = 0; i < 6; ++i) http_Unset(ctx->http_req,conditional_headers[i]);
     return WS_Overflowed(ctx->ws) ? -1 : 0; /* actual ordinary recv/hash/Vary */

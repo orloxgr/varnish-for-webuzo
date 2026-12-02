@@ -89,7 +89,7 @@ if (req.http.Accept-Encoding) {
     } else if (req.http.Accept-Encoding ~ "(?i)(^|,)[[:blank:]]*gzip[[:blank:]]*;[[:blank:]]*q[[:blank:]]*=[[:blank:]]*0([.]0*)?[[:blank:]]*(,|$)") {
         unset req.http.Accept-Encoding;
     } else if (req.http.Accept-Encoding ~ "(?i)(^|,)[[:blank:]]*gzip[[:blank:]]*(;|,|$)") {
-        set req.http.Accept-Encoding = "gzip";
+        if (!cookie_handoff.request_header("Accept-Encoding","gzip")) { set req.http.Accept-Encoding = "gzip"; }
     } else {
         unset req.http.Accept-Encoding;
     }

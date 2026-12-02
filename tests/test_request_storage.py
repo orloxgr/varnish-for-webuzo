@@ -19,6 +19,8 @@ PREFIX = r'''
 #define v_counted_by_(x)
 #define VCL_VOID void
 #define VCL_BOOL int
+#define VCL_STRING const char *
+#include <ctype.h>
 #define VRT_CTX const struct vrt_ctx *ctx
 #define SLT_VCL_Log 0
 #define VMOD_PRIV_METHODS_MAGIC 1

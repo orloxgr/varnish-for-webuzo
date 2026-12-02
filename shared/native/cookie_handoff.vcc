@@ -620,3 +620,38 @@ $Function VOID request_key_capture()
 $Restrict vcl_recv vcl_hash
 
 Capture the canonical key produced by the unchanged managed VCL normalization.
+
+$Function BOOL request_representations_restore()
+$Restrict vcl_recv
+
+Restore VCL-normalized negotiation fields only for identical collected inputs.
+
+$Function VOID request_representations_capture()
+$Restrict vcl_recv
+
+Keep the existing VCL negotiation result in managed request-owned storage.
+
+$Function BOOL request_key_input()
+$Restrict vcl_recv vcl_hash
+
+Attach the unchanged raw URI as normalization input from managed task storage.
+
+$Function BOOL request_cms_restore()
+$Restrict vcl_recv
+
+Restore VCL-normalized CMS fields for the exact URI and raw query input.
+
+$Function BOOL request_cms_input()
+$Restrict vcl_recv
+
+Attach unchanged path/query copies for the existing CMS matching decoder.
+
+$Function VOID request_cms_capture()
+$Restrict vcl_recv
+
+Keep the existing VCL CMS decoder result in managed request-owned storage.
+
+$Function BOOL request_header(STRING name, STRING value)
+$Restrict vcl_recv vcl_hash vcl_hit vcl_miss vcl_pass vcl_purge vcl_deliver vcl_synth
+
+Attach immutable task-owned header bytes for the value chosen by generated VCL.

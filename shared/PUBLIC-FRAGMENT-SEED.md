@@ -149,6 +149,15 @@ normalizer, hash and Vary rules remain authoritative; the issuer's derived-key
 normalization remains separate. Queries without any tracking field skip the
 unnecessary path/query split. No global workspace parameter is increased.
 
+CMS matching metadata is bound to the exact URI and nullable raw query; browser
+negotiation metadata is bound to both collected Accept and Accept-Language.
+Their existing VCL normalizers remain authoritative. Changed, removed and empty
+inputs cannot reuse another result. Generated VCL still selects routing, policy
+and transport values on every dispatch; immutable header bytes are interned in
+the same TASK instead of copied into client workspace on every probe and fill.
+All these bytes survive TOP cleanup and are freed only by TASK finalization.
+Unmanaged requests, ESI children and unsupported interfaces retain ordinary VCL.
+
 This lifetime contract is for the generated managed VCL and its audited
 `std`, `purge`, `header` and `cookie_handoff` modules. The local-rule parser cannot
 add imports or arbitrary VMOD calls. The explicit native opt-in is not runtime
