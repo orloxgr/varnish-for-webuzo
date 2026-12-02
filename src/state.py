@@ -90,14 +90,17 @@ def read(path, default=None):
 
 
 @contextlib.contextmanager
-def locked():
+def locked(*,blocking=True):
     trusted(ROOT, True)
     path = ROOT / 'operation.lock'
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         trusted(path)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        try:fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
     finally:
         os.close(fd)
 

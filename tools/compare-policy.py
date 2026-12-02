@@ -16,6 +16,7 @@ def main():
     root=Path(__file__).resolve().parents[1]
     digests={}
     for name in ('shared/native/cookie_handoff.c','shared/native/cookie_handoff.vcc','shared/native/delivery_continuation.c','shared/native/delivery_snapshot_backend.c','shared/native_build.py',
+                 'shared/native/parallel_esi.c','shared/parallel_esi.py','shared/parallel_esi_vcl.py','shared/parallel_esi_projection.py','shared/parallel_esi_storage.py',
                  'shared/native/delivery_envelope.c','shared/native/delivery_envelope.h',
                  'shared/native/delivery_selection.c','shared/native/public_selection_registry.c','shared/native/selection_digest.c',
                  'shared/native/delivery_public_seed_wire.c','shared/native/delivery_public_seed_runtime.c','shared/native/delivery_fragments_wire.c','shared/native/delivery_fragments_wire.h','shared/native/delivery_fragments_runtime.c',

@@ -37,6 +37,15 @@ existing single-program publication provides the complete immutable artifact.
 The module split itself changes no policy. Cookie administrator rules are a
 separate change and must be verified by real request/response behavior.
 
+The optional `parallel_esi_vcl.py` emitter adds a pinned native-module import only
+for effective qualified sites. It emits the existing authenticated capability
+extension, top-request mode selection, ordinary-response metadata cleanup and
+the final delivery call. It does not replace the source coordinator or introduce
+another preparation/cache lifecycle. `parallel_esi_projection.py` separates
+reusable build/policy compatibility from the full active generated-VCL identity;
+its input closure includes the executable generators and custom VCL used by each
+adapter. Optional module absence and disabled choices retain serial ESI.
+
 The cookie delivery source module also uses the common request-owned
 `cookie_handoff` VMOD. Its small native source is built for the installed engine
 ABI; it is a runtime dependency like the official header module, not a VCL

@@ -402,3 +402,4 @@ VCL_INT vmod_pending(VRT_CTX) {
 
 /* Shares the association table/field ownership, without changing MISS reset. */
 #include "delivery_continuation.c"
+#include "parallel_esi.c"

@@ -105,6 +105,15 @@
       const aggressiveFields = node('div'); aggressiveFields.append(ttlLabel, node('small', 'Overrides origin cache restrictions and shares allowed HTML as-is. Site-specific exceptions may be needed. Known private routes, authentication/cart markers and your exclusions still apply. Browser cache settings stay separate.'));
       const aggressiveChanged = () => { aggressiveFields.hidden = !aggressive.checked; }; aggressive.addEventListener('change', aggressiveChanged); aggressiveChanged();
       profileCell.append(aggressiveLabel, aggressiveFields);
+      const parallel = node('input'); parallel.type = 'checkbox'; parallel.checked = site.parallel_esi === true;
+      parallel.setAttribute('aria-label', 'Enable parallel ESI for ' + site.domain);
+      const parallelLabel = node('label'); parallelLabel.append(parallel, document.createTextNode(' Enable parallel ESI'));
+      const parallelState = site.parallelESI || {};
+      const parallelBuild = parallelState.installed === true ? parallelState.available === true ? 'available' : 'unavailable' : 'not installed';
+      const parallelStatus = node('small', parallelState.effective === true
+        ? 'Parallel ESI is active.'
+        : parallel.checked ? 'Requested. Serial ESI remains active.' : 'Serial ESI is selected.');
+      profileCell.append(parallelLabel, parallelStatus, node('small', 'Module: ' + parallelBuild + '. Compatibility: ' + (parallelState.verified === true ? 'qualified' : 'not qualified') + '. Applies to the UltraCache profile.'));
       const detected = (site.cms_installations || []).map(item => item.cms + (item.base === '/' ? '' : ' at ' + item.base));
       if (detected.length) name.append(node('small', 'CMS rules: ' + detected.join(', ')));
       for (const notice of site.cms_discovery_notices || []) name.append(node('small', notice));
@@ -121,12 +130,12 @@
       save.addEventListener('click', () => {
         const ttl = Number(aggressiveTTL.value);
         if (!Number.isSafeInteger(ttl) || ttl <= 0) { aggressiveTTL.reportValidity(); return; }
-        call('configure', {id: site.id, profile: profile.value, enabled: enabled.checked, aggressive: aggressive.checked, aggressive_ttl: ttl, cms_excluded_directories: cmsExcluded.value.split(/\r?\n/).map(v => v.trim()).filter(Boolean), bypass: bypass.value.split(/\r?\n/).map(v => v.trim()).filter(Boolean), recv_vcl: recv.value, backend_vcl: backend.value});
+        call('configure', {id: site.id, profile: profile.value, enabled: enabled.checked, parallel_esi: parallel.checked, aggressive: aggressive.checked, aggressive_ttl: ttl, cms_excluded_directories: cmsExcluded.value.split(/\r?\n/).map(v => v.trim()).filter(Boolean), bypass: bypass.value.split(/\r?\n/).map(v => v.trim()).filter(Boolean), recv_vcl: recv.value, backend_vcl: backend.value});
       });
       const purge = node('button', 'Clear cache'); purge.type = 'button'; purge.dataset.unavailable = String(!snapshot.installed || !site.enabled ? 1 : 0);
       purge.addEventListener('click', () => call('purge', {id: site.id}));
       actions.append(save, purge); cell.append(actions); row.append(cell); body.append(row);
-      for (const el of [profile, aggressive, aggressiveTTL, cmsExcluded, enabled, bypass, save]) el.dataset.unavailable = String(!snapshot.installed || !!site.error ? 1 : 0);
+      for (const el of [profile, aggressive, aggressiveTTL, parallel, cmsExcluded, enabled, bypass, save]) el.dataset.unavailable = String(!snapshot.installed || !!site.error ? 1 : 0);
       const detailRow = node('tr'); detailRow.hidden = true; detailRow.dataset.detailsFor = site.id;
       const detailCell = node('td'); detailCell.colSpan = 5;
       const section = node('div'); section.className = 'wvw-site-details'; detailCell.append(section); detailRow.append(detailCell); body.append(detailRow);

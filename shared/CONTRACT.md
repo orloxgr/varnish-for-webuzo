@@ -1,5 +1,60 @@
 # Shared cache policy contract
 
+## Optional parallel ESI delivery
+
+Parallel ESI is an optional UltraCache delivery processor. The per-site
+`parallel_esi` choice defaults to false. Basic continues without ESI. Serial ESI
+and operation without Varnish remain independent supported application paths.
+The optional module does not parallelize PHP callbacks inside a preparation
+batch, replace public/private admission, or create a new purge/fragment owner.
+
+`parallel_esi.py` builds only cached, hash-pinned upstream sources for the exact
+installed engine/SDK. It generates the required counter header with the real
+upstream generator, applies the recorded optional-module portability patch, and
+uses the source export's real Autoconf macros. It never replaces Varnish core,
+installs system packages, changes administrator settings or downloads inputs
+inside the builder. Actual build inputs and the binary hash identify an immutable
+addon-owned module. Its VCC module identity includes that build identity so a
+previous DSO cannot be reused under a different build's description.
+
+Build/import success is availability, not compatibility qualification. A private
+runner witness must contain actual passing evidence for
+`parallel-public-siblings-v1` and `prepared-private-owners-v1`, including input and
+observation digests. Qualification binds the engine ABI/SDK, both native module
+binaries, executable policy/helper manifests and relevant custom VCL/transport
+semantics. `parallel_esi_projection.py` uses existing cookie-policy execution
+projections. Descriptions, site/account/host identities, secrets, ports, inventory,
+switch bits and ordinary TTL values do not create per-site qualification gates.
+An unchanged qualified build/configuration remains qualified after restart.
+
+Compatibility and current activation are different facts. The adapter verifies
+the complete active generated VCL through its existing authenticated native
+control owner. An inactive or mismatching generation cannot report effective
+parallel activation merely because a receipt exists on disk. Changed build or
+semantic inputs invalidate the optional qualification; serial ESI remains usable.
+
+The existing successful token-authenticated `capabilities` operation alone adds
+`X-UltraCache-VCL-Parallel-ESI-` headers: `Version` is `1`; `Installed`, `Available`,
+`Enabled`, `Verified` and `Effective` are exact `0`/`1`; `Fingerprint` and
+`Qualification` are optional lowercase SHA-256 identities. The application maps
+them to additive `parallelESI` metadata with `schemaVersion: 1` and strict boolean
+fields. `enabled` means the site's requested choice. `effective` requires that
+choice, availability, qualified compatibility and an active UltraCache site.
+Unknown optional metadata does not invalidate the ordinary serial contract. This
+extension does not change public-selection registration. Ordinary response paths
+strip the headers, including before shared synthetic early returns.
+
+The native owner establishes one immutable `PRIV_TOP` delivery mode before any
+child tasks are scheduled. Restarted requests and parallel children cannot change
+it. The adapter invokes `pesi.activate()` last in every final `vcl_deliver` of that
+tree, after existing preparation, privacy, ESI/gzip/Range decisions and cookie
+handoff. Terminal synthetic leaves use the include transport without calling a
+DELIVER-only method in `vcl_synth`. Fetch-side `esi` parsing remains intact; serial
+and parallel **delivery** processors must never be mixed in one tree. Existing
+parent finalization, owner isolation, private CAS and public invalidation remain
+in force. The runner's private evidence is not published as customer data or as a
+claim of WordPress/browser acceptance.
+
 The [request-owned prepared delivery outcome](DELIVERY-OUTCOME.md) is separate
 from the cached parent's HIT status and the optional Debug-only fallback log.
 

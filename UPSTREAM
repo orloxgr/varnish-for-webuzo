@@ -4,6 +4,7 @@ Site-local VCL parser and cache-budget transaction design adapted from the same 
 WordPress/WooCommerce exclusions, private-cookie policy, UltraCache ESI and HTTP invalidation contract adapted from that reference. Basic and UltraCache share WordPress/WooCommerce exclusions and marketing normalization. HTTP control is adapted to Webuzo site tokens and the protected Unix listener.
 Native metadata parser and panel IPC adapted from https://github.com/orloxgr/webuzo-de-noise and https://github.com/orloxgr/Mass-wp-update-webuzo (GPL-3.0-or-later).
 This integration is distributed under GPL-3.0-or-later.
+Optional parallel ESI delivery uses UPLEX libvdp-pesi, branch 9.1, commit 5125576556da4cb2f9a0be68bafdd003a877aecc: https://gitlab.com/uplex/varnish/libvdp-pesi . Its BSD redistribution notices are retained beside every addon-owned build. Build availability and measured compatibility qualification are separate; the serial delivery path remains supported.
 Native marker/retention and origin error-status policy aligned with Hestia commit a7261d90349b300d767af33e7f2051e01a004a42; Webuzo retains its own installer and routing.
 Shared Basic/UltraCache policy: shared/cache-policy.vcl is distributed unchanged in both panel integrations, with panel-specific host/backend/token adapters. The reviewed cookie catalogue, compiler, delivery generator, VCL and contract are bundled identically; native parity is verified with the same HTTP cases and source-bound result reports.
 

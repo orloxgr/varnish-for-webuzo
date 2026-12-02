@@ -24,6 +24,7 @@ import cms_discovery
 import aggressive
 import cms_inventory
 import origin_bridge
+import parallel_esi_state
 
 SETTINGS=state.ROOT/'settings.json'
 JOURNAL=state.ROOT/'transaction.json'
@@ -35,6 +36,8 @@ def inventory(config,discover=False,discover_id=None,refresh_changed=False):
     for sid,site in sites.items():
         previous=config.get('sites',{}).get(sid,{})
         site['profile']=profiles.selected(previous) if sid in config.get('sites',{}) else profiles.default(config)
+        site['parallel_esi']=previous.get('parallel_esi',False)
+        if type(site['parallel_esi']) is not bool:raise ValueError('Invalid parallel ESI setting')
         site.update(enabled=bool(previous.get('enabled')) and not bool(site['error']),token=previous.get('token') or secrets.token_hex(32),bypass=previous.get('bypass',[]))
         site.update(recv_vcl=previous.get('recv_vcl',''),backend_vcl=previous.get('backend_vcl',''))
         site['browser_cache']=browser_cache.validate(previous['browser_cache']) if previous.get('browser_cache') is not None else None
@@ -55,7 +58,19 @@ def inventory(config,discover=False,discover_id=None,refresh_changed=False):
 
 def status():
     config=settings();sites=inventory(config)
-    return dict(installed=bool(config.get('installed')),package=service.installed(),running=service.running(),memory_mb=config.get('memory_mb',256),
+    running=service.running()
+    context=parallel_esi_state.candidate(sites,config)
+    active=service.current_source()[1] if running and config.get('installed') else None
+    # A newly discovered account has not changed the loaded generation yet.
+    # Observe the applied configuration, rather than treating inventory growth
+    # as a reason to revoke another site's loaded activation.
+    applied_sites=config.get('sites',{})
+    applied_context=dict(context,states={sid:value for sid,value in context['states'].items() if sid in applied_sites})
+    expected=policy.render(applied_sites,config['gateway'],config['origin'],config,parallel=applied_context) if config.get('installed') else ''
+    observations=parallel_esi_state.observed(context,expected,active,running)
+    for sid,site in sites.items():
+        if sid in observations:site['parallelESI']=observations[sid]
+    return dict(installed=bool(config.get('installed')),package=service.installed(),running=running,memory_mb=config.get('memory_mb',256),
                 default_profile=profiles.default(config),profiles=profiles.catalog(config),proxy_timeouts=timeouts.settings(config) if 'proxy_timeouts' in config else None,control_port=config.get('control_port'),
                 browser_cache=browser_cache.defaults(config),browser_cache_profiles=copy.deepcopy(browser_cache.PROFILE_PATHS),
                 sites=[{k:v for k,v in s.items() if k not in ('token','uid','gid','home','custom_domains','credential_roots')} for s in sites.values()])
@@ -139,7 +154,8 @@ def apply(previous,next_config,cookie_force_sites=()):
     if next_config.get('installed'):next_config['proxy_timeouts']=native.proxy_timeouts()
     changes=[change for change in plans(previous,next_config) if change['before']!=change['after']]
     bridge=origin_bridge.plan(changes,previous,next_config)
-    content=policy.render(next_config['sites'],next_config['gateway'],next_config['origin'],next_config)
+    parallel=parallel_esi_state.candidate(next_config['sites'],next_config,publish=True)
+    content=policy.render(next_config['sites'],next_config['gateway'],next_config['origin'],next_config,parallel=parallel)
     runtime_before=service.current_source()[1] if previous.get('installed') else None
     native_changed=runtime_before is None or content.rstrip('\n')!=runtime_before.rstrip('\n')
     cookie_purge_sites=[]
@@ -234,7 +250,8 @@ def validate_vcl(sites,config,sid=None):
     validation=copy.deepcopy(sites)
     if sid:validation[sid]['enabled']=True
     compile_config=dict(config,proxy_timeouts=native.proxy_timeouts())
-    _,candidate=service.load(policy.render(validation,config['gateway'],config['origin'],compile_config))
+    parallel=parallel_esi_state.candidate(validation,compile_config)
+    _,candidate=service.load(policy.render(validation,config['gateway'],config['origin'],compile_config,parallel=parallel))
     service.admin('vcl.discard',candidate)
     path=routing.CONFIG/'generations'/(candidate+'.vcl');state.trusted(path);path.unlink()
 
@@ -245,7 +262,7 @@ def action(request):
     operation=request.get('action')
     allowed={'status','install','configure','purge','reconcile','start','remove','usage','resize','connection','connection_setup','vcl','defaults','profile_rules','browser_defaults','browser_site','browser_restore'}
     if operation not in allowed:raise ValueError('Unknown action')
-    fields={'configure':{'id','enabled','bypass','profile','recv_vcl','backend_vcl','aggressive','aggressive_ttl','cms_excluded_directories'},'reconcile':{'refresh_cms'},'purge':{'id'},'connection':{'id'},'connection_setup':{'port'},'vcl':{'id','profile','recv_vcl','backend_vcl'},'resize':{'memory_mb'},'defaults':{'profile'},'profile_rules':{'profile','recv_vcl','backend_vcl'},'browser_defaults':{'settings'},'browser_site':{'id','settings'}}
+    fields={'configure':{'id','enabled','bypass','profile','recv_vcl','backend_vcl','aggressive','aggressive_ttl','cms_excluded_directories','parallel_esi'},'reconcile':{'refresh_cms'},'purge':{'id'},'connection':{'id'},'connection_setup':{'port'},'vcl':{'id','profile','recv_vcl','backend_vcl'},'resize':{'memory_mb'},'defaults':{'profile'},'profile_rules':{'profile','recv_vcl','backend_vcl'},'browser_defaults':{'settings'},'browser_site':{'id','settings'}}
     allowed_keys={'actor','admin','action'}|fields.get(operation,set())
     if set(request)-allowed_keys:raise ValueError('Unexpected request field')
     if 'refresh_cms' in request and type(request['refresh_cms']) is not bool:raise ValueError('CMS refresh must be a checkbox value')
@@ -311,6 +328,9 @@ def action(request):
                     service.purge(site);return dict(message='Site cache cleared')
                 if operation=='configure':
                     if type(request.get('enabled')) is not bool:raise ValueError('Invalid enabled value')
+                    if 'parallel_esi' in request:
+                        if type(request['parallel_esi']) is not bool:raise ValueError('Parallel ESI must be a checkbox value')
+                        site['parallel_esi']=request['parallel_esi']
                     if site['error'] and request['enabled']:raise ValueError(site['error'])
                     site.update(enabled=request['enabled'],bypass=policy.paths(request.get('bypass',[])))
                     site.update(aggressive.settings(dict(site,**{k:request[k] for k in ('aggressive','aggressive_ttl') if k in request})))

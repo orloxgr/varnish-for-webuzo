@@ -3,6 +3,17 @@ $ABI strict
 $Module cookie_handoff 3 "Request-owned response cookie handoff"
 $Event delivery_event
 
+$Function VOID parallel_esi_select(BOOL enabled)
+$Restrict vcl_recv
+
+Select the immutable ESI tree delivery mode on the top request. Restart and
+child tasks cannot change it. Called only by the owned optional pESI integration.
+
+$Function BOOL parallel_esi()
+$Restrict vcl_recv vcl_deliver
+
+Read the established tree mode without allocating or modifying shared state.
+
 $Function VOID reset(PRIV_TASK)
 $Restrict vcl_recv
 

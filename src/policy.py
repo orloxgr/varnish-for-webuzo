@@ -12,6 +12,8 @@ import cms_routes
 import aggressive
 import public_selection
 import connections
+import parallel_esi
+import parallel_esi_vcl
 
 def quoted(value):return json.dumps(value,ensure_ascii=False)
 
@@ -24,8 +26,12 @@ def paths(value):
 
 def literal_bytes(value):return ''.join('\\x'+format(b,'02x') for b in value.encode())
 
-def render(sites,gateway,origin_secret,config=None):
+def render(sites,gateway,origin_secret,config=None,*,parallel=None,cookie_module=None):
     config=config or {}
+    parallel = parallel if parallel is not None else dict(module={}, states={
+        sid:parallel_esi.resolve({},None,dict(site,profile=profiles.selected(site)))
+        for sid,site in sites.items() if not site.get('error')})
+    parallel_vcl=parallel_esi_vcl.render(parallel['module'],parallel['states'],'X-WV-Site')
     allowances=timeouts.settings(config)
     if not re.fullmatch('[0-9a-f]{64}',gateway) or not re.fullmatch('[0-9a-f]{64}',origin_secret):raise ValueError('Invalid internal credential')
     text=['''vcl 4.1;
@@ -34,6 +40,19 @@ import purge;
 import header;
 import cookie_handoff;
 ''']
+    if cookie_module is not None:
+        # Native qualification can use its own root-owned immutable candidate
+        # without replacing the installed module. No panel payload selects it.
+        import state
+        from pathlib import Path
+        path=Path(cookie_module)
+        state.trusted(path)
+        text[0]=text[0].replace('import cookie_handoff;', 'import cookie_handoff from '+quoted(str(path))+';')
+    if parallel_vcl['imports']:text.append(parallel_vcl['imports'])
+    text.append(parallel_vcl['source'])
+    # This first synth extension must precede shared early returns and the
+    # authenticated control extension that deliberately adds capability fields.
+    text.append('sub vcl_synth { call scp_parallel_esi_strip; }')
     for scheme,name in (('http','plain'),('https','secure')):
         text.append('backend '+name+' { .host = "127.0.0.1"; .port = "'+str(connections.port(config.get('control_port',connections.DEFAULT_PORT)))+'"; '+
             '.connect_timeout = '+timeouts.seconds(allowances['connect'])+'; '+
@@ -155,6 +174,7 @@ sub vcl_recv {
  else { if (!cookie_handoff.request_header("X-Forwarded-Proto","http")) { set req.http.X-Forwarded-Proto = "http"; } set req.backend_hint = plain; }
  if (!cookie_handoff.request_header("X-Forwarded-For",req.http.X-Real-IP)) { set req.http.X-Forwarded-For = req.http.X-Real-IP; }
  if (req.http.X-WV-Profile == "ultracache") { cookie_handoff.request_storage_managed(); }
+ '''+parallel_vcl['recv']+'''
  call scp_selection_context;
  std.collect(req.http.Cookie, "; ");
  if (req.http.X-WV-Disabled) { set req.http.X-WV-Reason = "site-disabled"; return (pass); }
@@ -215,6 +235,7 @@ sub vcl_backend_response {
  return (deliver);
 }
 sub vcl_deliver {
+ call scp_parallel_esi_strip;
  unset resp.http.X-WV-Gateway;
  call scp_deliver;
  set resp.http.X-Webuzo-Varnish = resp.http.X-SCP-Result;
@@ -227,6 +248,7 @@ sub vcl_deliver {
  unset resp.http.X-Cache-Object-URL;
  set resp.http.X-Webuzo-Varnish-Profile = req.http.X-WV-Profile;
  set resp.http.X-Accel-Expires = "0";
+ '''+parallel_vcl['deliver']+'''
 }
 sub scp_private_document_diagnostics {
  set resp.http.X-Webuzo-Varnish = "PASS";
