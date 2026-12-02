@@ -4,7 +4,9 @@ Only owned paths, loopback origin/admin endpoints and fixture routes relocate.
 The real product policy, module publisher, native load/use/current-source owner
 and unprivileged manager remain in use. No compiler, new witness, global flag,
 core/panel edit or load scenario is part of this fixture. Requests and gates have
-no observation deadline. Resource data are actual point snapshots, not peaks.
+no fixture observation deadline. Native CLI connection/framing defaults and the
+existing load owner's framing behavior are distinct. Resource data are actual
+point snapshots, not peaks.
 """
 import concurrent.futures
 import contextlib
@@ -133,7 +135,7 @@ class NestedComposition(unittest.TestCase):
             # Relocate the native endpoint only; every reply/load/source is real.
             if args and args[0] == 'vcl.load':
                 return vcl_cli.load(admin_address, service.ADMIN_SECRET, *args[1:])
-            return native.run('/usr/bin/varnishadm','-T',admin_address,'-S',service.ADMIN_SECRET,'-t','10',*args)
+            return native.run('/usr/bin/varnishadm','-T',admin_address,'-S',service.ADMIN_SECRET,*args)
         service.admin = admin
         cfg = {'installed': True, 'control_port': origin.server_port, 'memory_mb': 64}
         site = dict(domain='example.test',id='a'*32,names=['example.test'],profile='ultracache',
@@ -245,9 +247,20 @@ class NestedComposition(unittest.TestCase):
                 resources(mode+'-before')
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                     future = pool.submit(request, '/'+mode+'/parent')
+                    # A terminal HTTP/native error must wake the observer even
+                    # if no origin leaf was reached. This is not a watchdog.
+                    future.add_done_callback(lambda completed: (leaf.set(),sibling.set()))
+                    def require_held_request():
+                        if future.done():
+                            early = future.result()  # Preserve the actual error.
+                            self.fail('Native request completed before the held origin stage: '+
+                                      str(dict(status=early[0],wireError=early[3])))
                     try:
                         leaf.wait()
-                        if mode == 'parallel': sibling.wait()
+                        require_held_request()
+                        if mode == 'parallel':
+                            sibling.wait()
+                            require_held_request()
                         self.assertFalse(errors)
                         self.assertFalse(future.done())
                         resources(mode+'-held')
