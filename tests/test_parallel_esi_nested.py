@@ -137,13 +137,18 @@ class NestedComposition(unittest.TestCase):
                 return vcl_cli.load(admin_address, service.ADMIN_SECRET, *args[1:])
             return native.run('/usr/bin/varnishadm','-T',admin_address,'-S',service.ADMIN_SECRET,*args)
         service.admin = admin
-        cfg = {'installed': True, 'control_port': origin.server_port, 'memory_mb': 64}
+        cfg = {'installed': True, 'control_port': 82, 'memory_mb': 64}
         site = dict(domain='example.test',id='a'*32,names=['example.test'],profile='ultracache',
                     token='b'*64,enabled=True,error='',parallel_esi=False,bypass=[],recv_vcl='',backend_vcl='')
         state = {site['id']:site}
         frontend = root/'listener/frontend.sock'
         def render(sites, cfg, parallel):
-            return policy.render(sites,'e'*64,'f'*64,cfg,parallel=parallel,cookie_module=cookie)
+            source = policy.render(sites,'e'*64,'f'*64,cfg,parallel=parallel,cookie_module=cookie)
+            # The product's control listener validation stays unchanged. Only
+            # this fixture's synthetic origin is relocated after rendering.
+            marker = '.host = "127.0.0.1"; .port = "82";'
+            self.assertEqual(source.count(marker),2)
+            return source.replace(marker,'.host = "127.0.0.1"; .port = "'+str(origin.server_port)+'";')
         result = {'passed': False, 'scope': 'native composition, not WordPress acceptance',
                   'nativeFeature': 'explicit isolated esi_include_onerror ON' if feature_on else
                       'unchanged +http2,+esi_ignore_other_elements; esi_include_onerror OFF',
