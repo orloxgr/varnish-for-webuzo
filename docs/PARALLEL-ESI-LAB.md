@@ -1,7 +1,7 @@
 # Parallel ESI lab handoff
 
-Status on 2026-12-02: **Both Webuzo native assembly qualification cases passed.**
-Full platform lifecycle and composition/error checks remain pending.
+Status on 2026-12-02: **Two native qualification and two composition cases passed.**
+Full platform lifecycle and the remaining error cases remain pending.
 
 This is an unreleased source implementation on `main`, retaining version
 `0.13.40`. The isolated native runner created a matching private Webuzo witness
@@ -74,6 +74,24 @@ The coordinator has separate Hestia native and WordPress integration evidence.
 That evidence does not substitute for this adapter's own wrapper, permission,
 capability and lifecycle checks or authorize a Webuzo witness for a different
 configuration.
+
+A later two-case Webuzo composition cycle reused the exact new modules and
+matching witness without rebuilding or requalifying. With the native onerror
+feature off, serial and parallel delivery produced identical complete gzip
+responses containing both synthetic 503 fragment bodies. With the feature
+explicitly enabled only in the isolated process and every include marked
+continue, both modes suppressed those bodies and retained the complete tail.
+The actual native feature values, real unprivileged manager, Unix listener,
+Webuzo policy and content-addressed native load/use/source checks were exercised.
+
+Twelve before/held/after snapshots captured 24 actual manager/worker observations
+with PID/start-time identities, RSS, HWM, threads, process CPU ticks and raw system
+CPU counters around the existing requests. Native queue/workspace overflow
+counters stayed zero in those samples. These are point observations, not peak,
+savings or load-capacity measurements. The first attempt's fixture origin-port
+validation errors were retained; only that test endpoint was relocated before
+the two failed cases were rerun successfully on the same binaries. The owned
+processes and roots were cleaned after private export and zero-reference checks.
 
 ## Pending Webuzo platform execution
 
