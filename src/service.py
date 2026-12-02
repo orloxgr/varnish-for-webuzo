@@ -47,7 +47,7 @@ def admin(*args):
 
 def managed_state():
     raw=native.run('systemctl','show','varnish-for-webuzo',
-                   '--property=LoadState,ActiveState,SubState,MainPID,Result,ControlGroup,Job')
+                   '--property=LoadState,ActiveState,SubState,MainPID,Result,ControlGroup,Job,FragmentPath,DropInPaths')
     return dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
 
 def current_source():
@@ -123,9 +123,19 @@ def owned_processes():
         raise RuntimeError('The owned Varnish manager has no process identity')
     manager=_process(int(pid))
     if manager is None:raise RuntimeError('The owned Varnish manager exited')
+    if managed.get('FragmentPath')!=str(UNIT) or managed.get('DropInPaths'):
+        raise RuntimeError('The effective Varnish unit is not the fixed owned instance')
+    state.trusted(ACTIVE);state.trusted(ADMIN_SECRET)
     arguments=manager['command']
-    if (not arguments or Path(arguments[0].decode()).name!='varnishd' or
-        not any(arguments[i]==b'-n' and arguments[i+1]==str(CACHE).encode() for i in range(len(arguments)-1))):
+    required=((b'-n',str(CACHE).encode()),(b'-f',str(ACTIVE).encode()),
+              (b'-S',str(ADMIN_SECRET).encode()),(b'-T',b'127.0.0.1:6086'))
+    # This fixed unit emits separate short options. Do not reinterpret packed
+    # or clustered argv forms, nor allow a later option to override ownership.
+    if (not arguments or arguments[0]!=b'/usr/sbin/varnishd' or
+        any(arg.startswith(b'-') and (len(arg)!=2 or arg==b'--') for arg in arguments[1:]) or
+        any(arguments.count(flag)!=1 or
+            sum(arguments[i]==flag and arguments[i+1]==value for i in range(len(arguments)-1))!=1
+            for flag,value in required)):
         raise RuntimeError('The managed process is not the owned Varnish instance')
     result=[];pending=[manager]
     while pending:
@@ -171,8 +181,14 @@ def assert_optional_unloaded(expected_source, candidates, size, previous_sources
         active,source=current_source()
         if source is None or source.rstrip('\n')!=expected_source.rstrip('\n'):
             raise RuntimeError('The actual active Varnish generation is not the committed serial policy')
-        retained=any(re.search(r'^\s*import\s+pesi\b',saved,re.M)
-                     for name,saved in owned_vcl_sources(previous_sources).items() if name!=active)
+        retained=False
+        for name,saved in owned_vcl_sources(previous_sources).items():
+            if name==active:continue
+            for tail in re.findall(r'^\s*import\s+pesi\b([^\n]*)',saved,re.M):
+                imported=re.fullmatch(r'\s+from\s+("(?:[^"\\]|\\.)*")\s*;\s*',tail)
+                if imported is None or json.loads(imported[1]) not in paths:
+                    raise RuntimeError('Unverified optional ESI import retained in generation '+name)
+                retained=True
         processes=owned_processes()
         for pid,start in processes:
             for line in (Path('/proc')/str(pid)/'maps').read_text().splitlines():
@@ -180,10 +196,28 @@ def assert_optional_unloaded(expected_source, candidates, size, previous_sources
                 if len(fields)<6:continue
                 path=fields[5].removesuffix(' (deleted)')
                 major,minor=fields[3].split(':');mapped=(int(major,16),int(minor,16),int(fields[4]))
-                # Native cached copies retain the VMOD name, including deleted
-                # mappings. Original-path-only checks cannot establish unloading.
-                if (path in paths or mapped in inodes or
-                    re.search(r'(?:^|/)(?:libvmod_|_vmod_)pesi(?:[.\-]|$)',path)):
+                if mapped in inodes:
+                    retained=True
+                elif path in paths or re.search(r'(?:^|/)(?:libvmod_|_vmod_)pesi(?:[.\-]|$)',path):
+                    # A basename is only a reason to investigate, never proof
+                    # that a foreign/deleted cached module is ours to unload.
+                    try:
+                        if fields[5].endswith(' (deleted)'):raise ValueError('deleted backing file')
+                        descriptor=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                        with os.fdopen(descriptor,'rb') as stream:
+                            before=os.fstat(stream.fileno())
+                            identity=(os.major(before.st_dev),os.minor(before.st_dev),before.st_ino)
+                            if not stat.S_ISREG(before.st_mode) or identity!=mapped:
+                                raise ValueError('mapped inode differs from the backing file')
+                            digest=hashlib.sha256()
+                            for raw in iter(lambda:stream.read(1024*1024),b''):digest.update(raw)
+                            after=os.fstat(stream.fileno())
+                            if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+                                raise ValueError('backing file changed during verification')
+                        if digest.hexdigest() not in {build['moduleSha256'] for build in candidates}:
+                            raise ValueError('backing bytes do not match an owned module')
+                    except (OSError,ValueError) as error:
+                        raise RuntimeError('Unverified optional ESI reference retained: PID '+str(pid)+' '+path+' ('+str(error)+')') from None
                     retained=True
             current=_process(pid)
             if current is None or current['start']!=start:

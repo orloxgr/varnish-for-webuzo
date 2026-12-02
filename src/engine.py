@@ -102,6 +102,8 @@ def plans(previous,next_config):
 
 def restore_runtime(journal):
     if not service.running():
+        if journal.get('native_only'):
+            raise RuntimeError('Native-only Varnish rollback cannot start or re-enable an inactive base')
         if not service.UNIT.exists():
             state.write(service.UNIT,service.unit().encode());service.UNIT.chmod(0o644);native.run('systemctl','daemon-reload')
         elif native.read(service.UNIT).decode()!=service.unit():raise ValueError('The owned service unit was changed')
@@ -113,6 +115,14 @@ def restore_runtime(journal):
 
 
 def restore(journal):
+    native_only=journal.get('native_only') is True
+    if native_only:
+        if (journal.get('changes') or journal.get('origin_bridge') or journal.get('cookie_operations') or
+            journal.get('cookie_purge_sites') or not journal['previous'].get('installed')):
+            raise ValueError('A native-only Varnish transaction contains unrelated changes')
+        if not service.running():
+            raise RuntimeError('Native-only Varnish rollback needs a running owned base; transaction retained')
+        service.owned_processes();service.owned_vcl_sources()
     cookie_invalidations=set(journal.get('cookie_purge_sites',[])) if journal.get('cookie_activation_attempted') else set()
     cookie_invalidations.update(item['site'] for item in journal.get('cookie_operations',[])
         if item['phase'] in ('committing','committed') and item['base_digest']!=item['target_digest'])
@@ -128,8 +138,8 @@ def restore(journal):
         if journal['changes']:reload_servers()
         if not journal['previous'].get('installed'):service.stop()
         journal['local_started']=False;state.save(JOURNAL,journal)
-    cookie_bridge.rollback(journal,lambda value:state.save(JOURNAL,value))
-    newer=cookie_bridge.preserved_newer(journal)
+    if not native_only:cookie_bridge.rollback(journal,lambda value:state.save(JOURNAL,value))
+    newer=cookie_bridge.preserved_newer(journal) if not native_only else False
     if newer:state.save(state.ROOT/'last-cookie-rollback.json',{'preserved_newer_application_policy':newer})
     for identity in cookie_invalidations:
         old=journal['previous'].get('sites',{}).get(identity)
@@ -147,30 +157,37 @@ def recover():
     if journal:
         restore(journal);JOURNAL.unlink()
 
-def apply(previous,next_config,cookie_force_sites=(),*,publish_parallel=True):
-    next_config['cookie_defaults_version']=cookie_views.default_version()
-    next_config['cookie_defaults_digest']=cookie_views.default_digest()
-    next_config['cookie_defaults_profile_digests']=cookie_defaults.profile_digests()
-    if next_config.get('installed'):next_config['proxy_timeouts']=native.proxy_timeouts()
-    changes=[change for change in plans(previous,next_config) if change['before']!=change['after']]
-    bridge=origin_bridge.plan(changes,previous,next_config)
-    parallel=parallel_esi_state.candidate(next_config['sites'],next_config,publish=publish_parallel)
+def apply(previous,next_config,cookie_force_sites=(),*,publish_parallel=True,native_only=False):
+    if native_only:
+        expected=copy.deepcopy(previous)
+        for site in expected.get('sites',{}).values():site['parallel_esi']=False
+        if not previous.get('installed') or next_config!=expected or publish_parallel or cookie_force_sites:
+            raise ValueError('Native-only retirement may change only stored parallel ESI switches')
+    else:
+        next_config['cookie_defaults_version']=cookie_views.default_version()
+        next_config['cookie_defaults_digest']=cookie_views.default_digest()
+        next_config['cookie_defaults_profile_digests']=cookie_defaults.profile_digests()
+        if next_config.get('installed'):next_config['proxy_timeouts']=native.proxy_timeouts()
+    changes=[] if native_only else [change for change in plans(previous,next_config) if change['before']!=change['after']]
+    bridge=None if native_only else origin_bridge.plan(changes,previous,next_config)
+    parallel=parallel_esi_state.candidate(next_config['sites'],next_config,publish=publish_parallel,_retiring=native_only)
     content=policy.render(next_config['sites'],next_config['gateway'],next_config['origin'],next_config,parallel=parallel)
     runtime_before=service.current_source()[1] if previous.get('installed') else None
     native_changed=runtime_before is None or content.rstrip('\n')!=runtime_before.rstrip('\n')
     cookie_purge_sites=[]
-    execution=cookie_execution.projections()
-    for sid,site in next_config['sites'].items():
+    execution=cookie_execution.projections() if not native_only else None
+    for sid,site in (next_config['sites'].items() if not native_only else ()):
         old=previous.get('sites',{}).get(sid,{})
         changed=(cookie_defaults.changed(previous,next_config,site.get('profile','basic'),old.get('profile','basic')) or
                  execution(previous.get('cookie_policies'),old.get('cookie_policies'),old.get('profile','basic'))!=execution(next_config.get('cookie_policies'),site.get('cookie_policies'),site.get('profile','basic')))
         changed=changed or cookie_bridge.configuration(old.get('cookie_integration'),old or site)!=cookie_bridge.configuration(site.get('cookie_integration'),site)
         if changed and site.get('enabled'):cookie_purge_sites.append(sid)
     journal=dict(previous=previous,changes=changes,active_before=native.read(service.ACTIVE).decode() if service.ACTIVE.exists() else None,old_vcl=None,
-                 cookie_operations=cookie_bridge.plan(previous,next_config,cookie_force_sites),cookie_purge_sites=cookie_purge_sites,cookie_activation_attempted=False,local_started=False,runtime_before=runtime_before,origin_bridge=bridge,bridge_ready=False)
+                 cookie_operations=[] if native_only else cookie_bridge.plan(previous,next_config,cookie_force_sites),cookie_purge_sites=cookie_purge_sites,cookie_activation_attempted=False,local_started=False,runtime_before=runtime_before,origin_bridge=bridge,bridge_ready=False)
+    if native_only:journal['native_only']=True  # Same transaction and restore owner; no second journal.
     state.save(JOURNAL,journal)
     try:
-        cookie_bridge.prepare(journal,lambda value:state.save(JOURNAL,value))
+        if not native_only:cookie_bridge.prepare(journal,lambda value:state.save(JOURNAL,value))
         journal['cookie_purge_sites']=sorted(set(journal['cookie_purge_sites'])|{item['site'] for item in journal['cookie_operations'] if item['base_digest']!=item['target_digest']})
         cookie_purge_sites=journal['cookie_purge_sites'];state.save(JOURNAL,journal)
         if next_config.get('installed'):
@@ -181,9 +198,9 @@ def apply(previous,next_config,cookie_force_sites=(),*,publish_parallel=True):
                     journal['local_started']=True;state.save(JOURNAL,journal)
                     origin_bridge.stage(bridge);native.reload_nginx();origin_bridge.wait(bridge)
                     journal['bridge_ready']=True;state.save(JOURNAL,journal)
-                cookie_bridge.commit(journal,lambda value:state.save(JOURNAL,value))
+                if not native_only:cookie_bridge.commit(journal,lambda value:state.save(JOURNAL,value))
                 if native_changed:
-                    journal.update(cookie_activation_attempted=True,local_started=True);state.save(JOURNAL,journal)
+                    journal.update(cookie_activation_attempted=not native_only,local_started=True);state.save(JOURNAL,journal)
                     service.admin('vcl.use',candidate)
             else:
                 journal['local_started']=True;state.save(JOURNAL,journal)
@@ -192,7 +209,7 @@ def apply(previous,next_config,cookie_force_sites=(),*,publish_parallel=True):
                 journal['cookie_activation_attempted']=True;state.save(JOURNAL,journal)
                 native.run('systemctl','enable','--now','varnish-for-webuzo')
                 service.wait()
-            for sid,site in next_config['sites'].items():
+            for sid,site in (next_config['sites'].items() if not native_only else ()):
                 old=previous.get('sites',{}).get(sid,{})
                 changed=any(old.get(k,'' if k in ('recv_vcl','backend_vcl') else None)!=site.get(k,'' if k in ('recv_vcl','backend_vcl') else None) for k in ('enabled','bypass','names','recv_vcl','backend_vcl'))
                 changed=changed or old.get('cms_installations',[])!=site.get('cms_installations',[])
@@ -207,16 +224,19 @@ def apply(previous,next_config,cookie_force_sites=(),*,publish_parallel=True):
             journal['local_started']=True;state.save(JOURNAL,journal)
             for change in changes:routing.replace(change)
             reload_servers()
-        if next_config.get('installed'):connections.wait(next_config)
+        if next_config.get('installed') and not native_only:connections.wait(next_config)
         if next_config.get('installed'):
-            if content!=journal['active_before']:service.write_vcl(service.ACTIVE,content)
+            if content!=journal['active_before']:
+                if native_only and not journal['local_started']:
+                    journal['local_started']=True;state.save(JOURNAL,journal)
+                service.write_vcl(service.ACTIVE,content)
         else:
             journal['local_started']=True;state.save(JOURNAL,journal)
             service.stop()
         state.save(SETTINGS,next_config);JOURNAL.unlink()
     except Exception:
         restore(journal);JOURNAL.unlink()
-        if cookie_bridge.preserved_newer(journal):
+        if not native_only and cookie_bridge.preserved_newer(journal):
             raise cookie_bridge.cookie_control.ControlError('Cookie policy update failed. Newer WordPress cookie settings were preserved.') from None
         raise
     if next_config.get('installed'):service.prune()
@@ -403,21 +423,17 @@ def retire_parallel_esi():
     """Existing root lifecycle caller holds ONE operation lock for this action."""
     import parallel_esi_storage
     import prepare_cookie_module
+    # Optional removal never takes over a resize, routing, install or restore
+    # transaction. Its native-only apply still uses the normal journal owner.
+    if any(path.exists() or path.is_symlink() for path in (JOURNAL,cache_size.journal_path())):
+        raise RuntimeError('A pending Varnish transaction needs normal recovery before optional retirement')
     managed=service.managed_state()
     if managed.get('ActiveState')=='activating':
         service.wait();managed=service.managed_state()
     live=managed.get('ActiveState')=='active'
-    pending=any(path.exists() or path.is_symlink() for path in (JOURNAL,cache_size.journal_path()))
-    if pending and not live:
-        # Recovery may restart the service. Never do that to an intentionally
-        # inactive base as a side effect of optional-module removal.
-        raise RuntimeError('A pending Varnish transaction needs normal recovery before optional retirement')
     if live:
-        # Recovery also uses normal prune. Prove its scope before it can act.
         service.owned_processes()
         previous_sources=service.owned_vcl_sources()
-        recover()
-        managed=service.managed_state();live=managed.get('ActiveState')=='active'
     previous=settings();config=copy.deepcopy(previous)
     for site in config.get('sites',{}).values():site['parallel_esi']=False
     if service.UNIT.exists() or service.UNIT.is_symlink():
@@ -428,7 +444,7 @@ def retire_parallel_esi():
             raise RuntimeError('An active cache instance has no committed owned installation')
         # Refuse foreign/unproved loaded VCLs before normal apply can prune.
         previous_sources.update(service.owned_vcl_sources(previous_sources))
-        apply(previous,config,publish_parallel=False)
+        apply(previous,config,publish_parallel=False,native_only=True)
     else:
         service.assert_inactive()
         if config!=previous:state.save(SETTINGS,config)

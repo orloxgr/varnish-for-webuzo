@@ -42,10 +42,10 @@ def prepare_parallel_policy_locked(*, retiring=False):
             raise RuntimeError('The startup policy has no committed settings to prove serial retirement')
         if any(site.get('parallel_esi',False) for site in config['sites'].values()):
             raise ValueError('Commit serial delivery for every owned site before optional retirement')
-        # Presence/verification remain factual even if later cleanup refuses or
-        # only partly completes. Read-only resolution never reconstructs a
-        # missing optional payload merely to delete it.
-        context=parallel_esi_state.candidate(config['sites'],config,publish=False)
+        # Presence/availability remain factual even if cleanup only partly
+        # completes. Forced serial retirement needs no qualification lookup or
+        # reconstruction of a missing optional payload merely to delete it.
+        context=parallel_esi_state.candidate(config['sites'],config,publish=False,_retiring=True)
         source=policy.render(config['sites'],config['gateway'],config['origin'],config,parallel=context)
     else:
         pointer=state.ROOT/'parallel-esi/current.json'

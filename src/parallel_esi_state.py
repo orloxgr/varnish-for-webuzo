@@ -28,8 +28,10 @@ TRANSPORT = {
 }
 
 
-def candidate(sites, config, *, publish=False, cookie_module=None):
+def candidate(sites, config, *, publish=False, cookie_module=None, _retiring=False):
     """Resolve a candidate; never write receipts or query a website."""
+    if _retiring and (publish or any(site.get('parallel_esi') is not False for site in sites.values())):
+        raise ValueError('Optional retirement requires unpublished serial delivery for every stored site')
     module = parallel_esi.inspect(state.ROOT, trusted=state.trusted)
     try:
         module = parallel_esi_storage.runtime_module(module,routing.CONFIG/'parallel-esi',
@@ -40,7 +42,8 @@ def candidate(sites, config, *, publish=False, cookie_module=None):
         module=dict(module,available=False,module=None,reason=str(error))
     states = {}
     semantic_source = cookie_sha = None
-    if module['available']:
+    qualify = module['available'] and not _retiring
+    if qualify:
         manifest = parallel_esi_projection.code_manifest(ROOT, ADAPTER_SOURCES)
         semantic_source = parallel_esi_projection.policy_source(manifest)
         folder = Path(native.run('pkg-config','--variable=vmoddir','varnishapi').strip()) if cookie_module is None else None
@@ -52,7 +55,7 @@ def candidate(sites, config, *, publish=False, cookie_module=None):
         selected = dict(site, profile=profiles.selected(site))
         fingerprint = None
         receipt = None
-        if module['available']:
+        if qualify:
             projection = parallel_esi_projection.semantics(config, selected, transport=TRANSPORT)
             fingerprint = parallel_esi.fingerprint(module, cookie_sha, semantic_source, projection)
             try:receipt = parallel_esi.witness(module, fingerprint, trusted=state.trusted)
