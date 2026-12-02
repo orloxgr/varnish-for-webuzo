@@ -17,6 +17,14 @@ inside the builder. Actual build inputs and the binary hash identify an immutabl
 addon-owned module. Its VCC module identity includes that build identity so a
 previous DSO cannot be reused under a different build's description.
 
+`parallel_esi_storage.py` publishes only the exact verified DSO and required BSD
+notice into the addon-owned readable runtime directory. Build receipts and
+qualification evidence stay root-private. Status is read-only; the existing
+apply/prestart owner performs publication before compilation. An unavailable or
+invalid optional runtime copy selects serial delivery rather than trusting it.
+Prestart uses the existing operation lock nonblocking, skips an owning in-flight
+transaction, and renders only committed state into the addon-owned active file.
+
 Build/import success is availability, not compatibility qualification. A private
 runner witness must contain actual passing evidence for
 `parallel-public-siblings-v1` and `prepared-private-owners-v1`, including input and
