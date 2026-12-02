@@ -61,7 +61,7 @@ def candidate(respond, parallel, after_response=None, cancel=None, evidence=None
     origin = ThreadingHTTPServer(('127.0.0.1', 0), Origin)
     thread = threading.Thread(target=origin.serve_forever, daemon=True); thread.start()
     process = None
-    with tempfile.TemporaryDirectory(prefix='pesi-qualification-') as folder:
+    with tempfile.TemporaryDirectory(prefix='pesi-qualification-',dir=os.environ.get('SCP_PESI_TEST_DIRECTORY')) as folder:
         root = Path(folder)
         root.chmod(0o755)
         account = pwd.getpwnam('webuzo-varnish')
@@ -89,7 +89,8 @@ def candidate(respond, parallel, after_response=None, cancel=None, evidence=None
                 process = subprocess.Popen(['varnishd', '-F', '-j', 'none', '-n', str(root/'instance'),
                     '-f', str(root/'policy.vcl'), '-a', 'public='+str(frontend)+',mode=0666', '-T', 'none',
                     '-s', 'malloc,16m', '-p', 'feature=+esi_ignore_other_elements'], stdout=log, stderr=log,
-                    user=account.pw_uid,group=account.pw_gid,extra_groups=[])
+                    user=account.pw_uid,group=account.pw_gid,extra_groups=[],
+                    env=dict(os.environ,TMPDIR=str(instance)))
                 if evidence: evidence.add('manager',parallel,account.pw_uid,account.pw_gid)
                 while True:
                     if process.poll() is not None:
