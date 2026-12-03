@@ -160,8 +160,8 @@ struct public_seed_context {
     enum public_seed_phase phase;
     enum delivery_phase return_phase;
     unsigned expected_restart, return_restart, hot, parsed, committed;
-    uint64_t revision;
-    char incarnation[65], scope_revision[65], receipt[65], parent_manifest[65];
+    uint64_t revision, declaration_identity;
+    char registry_epoch[65], incarnation[65], scope_revision[65], receipt[65], parent_manifest[65];
     char *scope, *ticket, *operation, *expected_url, *missing;
     struct delivery_fragment_batch *plan;
     struct delivery_fragment_request *probe;
@@ -184,6 +184,7 @@ struct continuation {
     unsigned source_declined;
     unsigned source_projected, source_resolved_response, source_reselected, source_unstable;
     unsigned inline_requested, inline_reply, inline_ephemeral;
+    unsigned personal_available, personal_requested, personal_reply;
     char *source_url, *source_cookie, *source_manifest;
     char *resolver_cookie, *projection_header;
     struct delivery_public_projection *projection;
@@ -314,6 +315,7 @@ static const hdr_t h_cookie_delivery = HDR("X-UltraCache-Cookie-Delivery");
 static const hdr_t h_guest_version = HDR("X-UltraCache-Delivery-Guest-Publication-Version");
 static const hdr_t h_guest_policy = HDR("X-UltraCache-Delivery-Guest-Publication-Policy");
 static const hdr_t h_inline_version = HDR("X-UltraCache-Delivery-Inline-Selection-Version");
+static const hdr_t h_personal_version = HDR("X-UltraCache-Delivery-Personal-Version");
 static const hdr_t h_guest_object_key = HDR("X-SCP-Guest-Key");
 static const hdr_t h_guest_object_manifest = HDR("X-SCP-Guest-Manifest");
 static const hdr_t h_guest_object_complete = HDR("X-SCP-Guest-Complete");
@@ -1025,6 +1027,7 @@ static const hdr_t backend_features[] = {
     HDR("X-UltraCache-Delivery-Guest-Publication-Version"),
     HDR("X-UltraCache-VCL-Guest-Public-ESI-Version"),
     HDR("X-UltraCache-VCL-Fragment-Public-Seed-Version"),
+    HDR("X-UltraCache-Delivery-Personal-Version"), /* bit20, explicitly negotiated */
 };
 #define BACKEND_FEATURE_COUNT (sizeof(backend_features)/sizeof(backend_features[0]))
 static int delivery_compact_backend_locked(const struct continuation *d);
@@ -1101,6 +1104,11 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
             }
             /* New feature stays literal: the compact v1 bit positions are a
              * frozen negotiated contract with older applications. */
+            d->personal_requested = d->personal_available && d->guest_requested && d->source_projected &&
+                d->source_stage == SOURCE_PERSONAL && !d->source_declined && !d->warm_pair &&
+                d->phase == D_PREPARE && !d->fragment_batch && d->projection_header;
+            if (d->personal_requested) delivery_backend_version(ctx,h_personal_version,compact,&features);
+            else http_Unset(ctx->http_bereq,h_personal_version);
             if (d->inline_requested && d->source_stage == SOURCE_RESOLVER && d->phase == D_PREPARE)
                 http_ForceHeader(ctx->http_bereq,h_inline_version,"1");
             else http_Unset(ctx->http_bereq,h_inline_version);
@@ -1146,11 +1154,11 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 }
             }
             if ((d->source_stage == SOURCE_CAPTURE ||
-                    (d->guest_requested && d->source_projected && d->source_stage == SOURCE_PERSONAL)) &&
+                    (d->guest_requested && !d->personal_requested && d->source_projected && d->source_stage == SOURCE_PERSONAL)) &&
                     d->source_cookie && *d->source_cookie)
                 http_ForceHeader(ctx->http_bereq,H_Cookie,d->source_cookie);
             else if (d->source_stage != SOURCE_CAPTURE &&
-                !(d->guest_requested && d->source_projected && d->source_stage == SOURCE_PERSONAL) &&
+                !(d->guest_requested && !d->personal_requested && d->source_projected && d->source_stage == SOURCE_PERSONAL) &&
                 ((d->resolver_cookie && *d->resolver_cookie) || (!d->resolver_cookie && d->cookie)))
                 http_ForceHeader(ctx->http_bereq,H_Cookie,delivery_personal_cookie(d));
             else http_Unset(ctx->http_bereq,H_Cookie);
@@ -1254,6 +1262,7 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     source_operation = source_only || d->source_stage == SOURCE_RESOLVER;
     inline_operation = d->inline_requested && d->source_stage == SOURCE_RESOLVER;
     d->inline_reply = http_CountHdr(ctx->http_beresp,h_inline_version) != 0;
+    d->personal_reply = http_CountHdr(ctx->http_beresp,h_personal_version) != 0;
     declined = source_operation && http_GetStatus(ctx->http_beresp) == 409 &&
         delivery_header_equals(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Version"),"1") &&
         delivery_header_equals(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Outcome"),"unavailable") &&
@@ -1264,7 +1273,7 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     if (declined) valid = 1;
     else if (d->selection_entry && !d->fragment_batch) {
         http_GetHdr(ctx->http_beresp,h_selection_version,&selection_version);
-        int declared = d->inline_reply || http_CountHdr(ctx->http_beresp,h_guest_version) || http_GetHdr(ctx->http_beresp,h_selection_version,&selection_version) ||
+        int declared = d->inline_reply || d->personal_reply || http_CountHdr(ctx->http_beresp,h_guest_version) || http_GetHdr(ctx->http_beresp,h_selection_version,&selection_version) ||
             (content_type && !strncasecmp(content_type,selection_content_type,sizeof(selection_content_type)-1));
         valid = declared ? selection_version && !strcmp(selection_version,"1") &&
             http_CountHdr(ctx->http_beresp,h_selection_version) == 1 &&
@@ -1322,6 +1331,9 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     if (d->inline_reply) valid = valid && inline_operation && !declined &&
         delivery_header_equals(ctx->http_beresp,h_inline_version,"1") && !d->guest_reply &&
         !http_CountHdr(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Outcome"));
+    if (d->personal_requested || d->personal_reply) valid = valid && d->personal_requested &&
+        d->personal_reply && !source_operation && !d->inline_reply && !d->guest_reply &&
+        delivery_header_equals(ctx->http_beresp,h_personal_version,"1");
     if (source_operation && d->guest_reply) valid = 0;
     if (d->guest_reply) valid = valid && d->selection_entry && d->guest_requested &&
         delivery_header_equals(ctx->http_beresp,h_guest_version,"1") &&
@@ -1480,8 +1492,7 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target
         return 1;
     }
     if (d->phase == D_RAW_PASS) {
-        if (d->failed || !delivery_restore(ctx,d) || !delivery_original_owner(ctx,d) ||
-            (d->source_projected && !delivery_append_cookies(ctx,d))) {
+        if (d->failed || !delivery_restore(ctx,d) || !delivery_original_owner(ctx,d)) {
             d->phase = D_FAILED; return -1;
         }
         if (d->public_seed) {
@@ -1489,6 +1500,7 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target
             pthread_mutex_lock(&lock); current = public_seed_current(d); pthread_mutex_unlock(&lock);
             if (!current) return public_seed_restart_current(ctx,d);
         }
+        if (d->source_projected && !delivery_append_cookies(ctx,d)) { d->phase = D_FAILED; return -1; }
         d->phase = D_RAW_DELIVERED;
         return 0; /* Native streaming delivery, never a synthetic full-body copy. */
     }
@@ -1582,8 +1594,7 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target
             !http_GetHdr(ctx->http_req,H_Host,&host) || strcmp(host,d->host) ||
             strcmp(d->url,ctx->http_req->hd[HTTP_HDR_URL].b) || strcmp("GET",ctx->http_req->hd[HTTP_HDR_METHOD].b) ||
             ctx->req->restarts != (d->recovery_restart ? d->recovery_restart :
-                d->public_seed && d->public_seed->return_restart ? d->public_seed->return_restart : d->restart+1) ||
-            (!d->warm_pair && !delivery_append_cookies(ctx,d))) {
+                d->public_seed && d->public_seed->return_restart ? d->public_seed->return_restart : d->restart+1)) {
             d->phase = D_FAILED; return -1;
         }
         if (d->warm_pair) {
@@ -1596,6 +1607,7 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target
             return 1; /* Same snapshot backend, now the ordinary ESI parent. */
         }
         if (d->public_seed && d->public_seed->parsed && !public_seed_commit(d)) return public_seed_restart_current(ctx,d);
+        if (!delivery_append_cookies(ctx,d)) { d->phase = D_FAILED; return -1; }
         d->phase = D_DELIVERED;
         return 0; /* Complete guest bytes: no provider cookies or private batch. */
     }

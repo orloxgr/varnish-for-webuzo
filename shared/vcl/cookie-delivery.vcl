@@ -10,6 +10,13 @@ sub scp_private_delivery {
 sub scp_cookie_miss {
     if (cookie_handoff.fragment_object() || cookie_handoff.public_seed_dispatch()) { return; }
     if (req.esi_level == 0 && !cookie_handoff.delivery_reuse_pending()) {
+        # A complete guest and an ordinary source parent have different keys.
+        # Try the existing ordinary-parent namespace before compiling a new
+        # guest selection. Its HIT retains the normal private reuse owner.
+        if (req.restarts == 0 && cookie_handoff.guest_shared_pending()) {
+            if (cookie_handoff.guest_fallback()) { return (restart); }
+            return (synth(503, "Guest candidate fallback unavailable"));
+        }
         if (req.http.X-SCP-Profile == "ultracache" &&
             (req.restarts == 0 || cookie_handoff.guest_fallback_ready()) &&
             req.http.X-SCP-Selection-Eligible == "1") {

@@ -122,6 +122,9 @@ class NativeFullReuse(unittest.TestCase):
     def test_projected_resolver_registration_does_not_intercept_a_complete_native_hit(self):
         self.run_full_actor(projected=True)
 
+    def test_guest_namespace_miss_rejoins_complete_private_parent_without_origin(self):
+        self.run_full_actor(projected=True, guest_probe=True)
+
     def test_anonymous_mutable_content_reuses_and_never_installs_a_visitor_revoke_map(self):
         self.run_full_actor(anonymous_nonce=True,anonymous_content=True,formats=True)
 
@@ -177,7 +180,7 @@ class NativeFullReuse(unittest.TestCase):
 
     def run_full_actor(self,anonymous_nonce=False,formats=False,projected=False,
                        anonymous_content=False,content_failure=None,ahead_absolute=False,body_budget=120,verify_budget_expiry=False,
-                       diagnostic_only=None,pending_case=None,lru_case=None,unified_html=False):
+                       diagnostic_only=None,pending_case=None,lru_case=None,unified_html=False,guest_probe=False):
         holder={};calls=[];prepared={};prepared_accepts={};generation=[1];records=[];armed=[]
         finalize_attempts={};finalize_headers={}
         cold_calls=[]
@@ -323,15 +326,21 @@ class NativeFullReuse(unittest.TestCase):
                 return
             if projected:
                 from test_public_selection_runtime import control
-                status,fields,_=control(get,enabled=True,names='brandCurrency',extra={
+                extra={
                     'X-UltraCache-Public-Selection-Public-Source-Version':'1',
-                    'X-UltraCache-Public-Selection-Public-Source-Projection-Version':'1'})
+                    'X-UltraCache-Public-Selection-Public-Source-Projection-Version':'1'}
+                if guest_probe:
+                    extra.update({'X-UltraCache-Public-Selection-Guest-Version':'1',
+                                  'X-UltraCache-Public-Selection-Guest-Policy':'d'*64})
+                status,fields,_=control(get,enabled=True,names='brandCurrency',extra=extra)
                 self.assertEqual(status,200)
                 self.assertEqual(fields.get('X-UltraCache-VCL-Public-Selection-Public-Source-Projection-Version'),'1')
             calls.clear()
             status,headers,body2=get(PARENT,'owner=A; _fbp=second')
             self.assertEqual((status,body2),(200,body));self.assertEqual(cookies(headers),[])
             self.assertEqual(calls,[],'A complete native HIT must invoke no origin, prepare or finalizer')
+            if guest_probe:
+                self.assertEqual(dict(headers).get('X-UltraCache-Private-Cache'),'HIT')
             if pending_case=='settled':return
             if lru_case:
                 def counters():

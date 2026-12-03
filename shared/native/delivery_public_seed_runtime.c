@@ -15,15 +15,23 @@ static struct public_fill_receipt *public_seed_receipt(const struct continuation
 /* Caller holds the same actor lock as registration and actual public
  * invalidations. Opaque private-tag writers fence private reuse, not PUBLIC
  * admission; public fills and committed objects follow the public purge path. */
-static int public_seed_current(const struct continuation *d) {
+/* A resolver tuple remains an expected-input hint across a content-only
+ * invalidation. It never grants admission to old source bytes. Declaration,
+ * registry and private authority changes require the real resolver again. */
+static int public_seed_authority_current(const struct continuation *d) {
     const struct public_seed_context *s = d ? d->public_seed : NULL;
     const struct public_declaration *p = s ? public_declaration(d->site,d->host,s->scope) : NULL;
     const struct reuse_scope *owner = s ? reuse_scope_find(d->site,d->host,s->scope) : NULL;
-    const struct public_fill_receipt *r = public_seed_receipt(d);
-    return s && p && p->public_seed && r && r->state != 2 && reuse_scope_ready(owner) && !owner->fragment_cache_disabled &&
-        p->public_fill_revision == s->revision && !strcmp(owner->incarnation,s->incarnation) &&
-        !strcmp(owner->revision,s->scope_revision) &&
+    return s && p && p->public_seed && p->identity == s->declaration_identity &&
+        !strcmp(public_registry_epoch,s->registry_epoch) && reuse_scope_ready(owner) && !owner->fragment_cache_disabled &&
+        !strcmp(owner->incarnation,s->incarnation) && !strcmp(owner->revision,s->scope_revision) &&
         !strcmp(owner->native_policy,d->selection_policy) && !strcmp(p->wordpress_policy,d->wordpress_policy);
+}
+static int public_seed_current(const struct continuation *d) {
+    const struct public_fill_receipt *r = public_seed_receipt(d);
+    const struct public_declaration *p = d && d->public_seed ? public_declaration(d->site,d->host,d->public_seed->scope) : NULL;
+    return public_seed_authority_current(d) && r && r->state != 2 &&
+        p->public_fill_revision == d->public_seed->revision;
 }
 static int public_seed_commit(struct continuation *d) {
     struct public_fill_receipt *r;
@@ -55,6 +63,7 @@ static int public_seed_capture(VRT_CTX, struct continuation *d) {
     if (serial == UINT64_MAX) { free(s); free(r); pthread_mutex_unlock(&lock); return 0; }
     snprintf(identity,sizeof(identity),"%s/%" PRIu64,public_registry_epoch,++serial);
     s->scope = strdup(p->scope); s->revision = p->public_fill_revision;
+    s->declaration_identity = p->identity; memcpy(s->registry_epoch,public_registry_epoch,65);
     s->guest_disabled = guest ? guest->disabled : 1;
     s->guest_requested = d->guest_requested || d->guest_complete;
     s->inline_allowed = p->inline_selection && s->guest_requested && !s->guest_disabled &&
@@ -158,12 +167,18 @@ static void public_seed_clear_string(char **value) { free(*value); *value = NULL
  * issuer handoff and original Cookie. No new queue, route or stale TTL grant. */
 static int public_seed_restart_current(VRT_CTX, struct continuation *d) {
     struct guest_request *g = guest_context(ctx);
+    struct public_seed_context previous = *d->public_seed;
+    int retain_projection;
     unsigned guest_disabled = d->public_seed->guest_disabled;
     unsigned guest_requested = d->public_seed->guest_requested;
     unsigned inline_allowed = d->public_seed->inline_allowed;
     if (d->public_seed_retried || !g || !d->selection_rules || ctx->req->restarts > UINT_MAX-4 ||
         !delivery_request_restarts(ctx,ctx->req->restarts+4) || !delivery_restore(ctx,d))
         return -2; /* explicit state conflict, never an empty success */
+    pthread_mutex_lock(&lock);
+    retain_projection = d->projection && d->projection_header && d->source_cookie &&
+        d->lookup_variant && !d->source_unstable && public_seed_authority_current(d);
+    pthread_mutex_unlock(&lock);
     d->public_seed_retried = 1;
     public_seed_free(d); g->public_seed_owner = NULL;
     delivery_selection_free(d->selection); d->selection = NULL;
@@ -175,32 +190,56 @@ static int public_seed_restart_current(VRT_CTX, struct continuation *d) {
     clear_fields(d->public_headers); d->public_headers = NULL;
     public_seed_clear_string(&d->target); public_seed_clear_string(&d->manifest);
     public_seed_clear_string(&d->variant); public_seed_clear_string(&d->candidate);
-    public_seed_clear_string(&d->source_url); public_seed_clear_string(&d->source_cookie);
-    public_seed_clear_string(&d->source_manifest); public_seed_clear_string(&d->resolver_cookie);
-    public_seed_clear_string(&d->projection_header); delivery_public_projection_free(d->projection); d->projection = NULL;
-    public_seed_clear_string(&d->lookup_variant);
+    public_seed_clear_string(&d->source_url);
+    public_seed_clear_string(&d->source_manifest);
     free(d->body); d->body = NULL; d->length = d->capacity = 0;
     d->source_generation[0] = 0; d->source_deadline = d->public_deadline = 0;
-    d->source_declined = d->source_resolved_response = d->source_unstable = d->source_reselected = 0;
+    d->source_declined = d->source_resolved_response = d->source_unstable = 0;
+    /* source_reselected is request history, never a new retry allowance. */
     d->guest_reply = d->guest_complete = d->guest_composition = d->guest_declined = 0;
     d->snapshot_ready = d->snapshot_mode = d->recovery_ready = d->recovery_sent = d->recovery_received = d->recovery_restart = 0;
     d->warm_pair = d->warm_parent_only = 0; d->parent = NULL;
     d->sent = d->complete = d->failed = d->inline_reply = d->inline_ephemeral = 0;
+    delivery_reuse_release(ctx,d->reuse_plan); d->reuse_plan = NULL;
+    delivery_reuse_candidate_free(d->reuse_candidate); d->reuse_candidate = NULL;
+    delivery_reuse_record_free(d->reuse_record); d->reuse_record = NULL;
+    free(d->reuse_scope); d->reuse_scope = NULL;
+    delivery_mutation_header_free(d->reuse_finalize_header); d->reuse_finalize_header = NULL;
+    free(d->reuse_metadata_uri); d->reuse_metadata_uri = NULL;
     d->reuse_origin_request[0] = d->reuse_origin_challenge[0] = d->reuse_recipe[0] = 0;
+    d->reuse_publication[0] = d->reuse_representation[0] = d->reuse_binding[0] = d->reuse_metadata_key[0] = 0;
+    d->reuse_epoch[0] = d->reuse_incarnation[0] = d->reuse_native_policy[0] = d->reuse_wp_policy[0] = d->reuse_policy[0] = 0;
+    d->reuse_discovery_revision[0] = 0;
+    d->reuse_negotiated = d->reuse_final_restart = d->reuse_done = d->reuse_failed = d->reuse_fetched = d->reuse_fast = 0;
     d->source_url = strdup(d->url);
-    d->source_cookie = delivery_selection_projection(d->cookie,d->selection_rules);
-    d->lookup_variant = delivery_selection_projection(d->cookie,d->selection_rules);
-    if (!d->source_url || !d->source_cookie || !d->lookup_variant) return -1;
+    /* Hot guest-composition owners enter after lookup and have no cold
+     * lookup_variant yet. Construct only that missing ORIGINAL namespace. */
+    if (!d->lookup_variant) d->lookup_variant = delivery_selection_projection(d->cookie,d->selection_rules);
+    if (!d->source_url || !d->lookup_variant) return -1;
     d->selection_entry = d->cold_entry = d->projected_lookup = d->source_projected = 1;
     d->guest_requested = guest_requested; g->disabled = guest_disabled;
     d->source_stage = SOURCE_COMPLETE; d->source_next = SOURCE_RESOLVER;
     d->inline_requested = inline_allowed;
     g->filling = 1;
     if (!public_seed_capture(ctx,d)) return -1;
+    retain_projection = retain_projection && d->public_seed &&
+        previous.declaration_identity == d->public_seed->declaration_identity &&
+        !strcmp(previous.registry_epoch,d->public_seed->registry_epoch) &&
+        !strcmp(previous.incarnation,d->public_seed->incarnation) &&
+        !strcmp(previous.scope_revision,d->public_seed->scope_revision);
+    if (retain_projection) {
+        d->source_next = SOURCE_CAPTURE; d->inline_requested = 0;
+    } else {
+        public_seed_clear_string(&d->source_cookie); public_seed_clear_string(&d->resolver_cookie);
+        public_seed_clear_string(&d->projection_header); delivery_public_projection_free(d->projection); d->projection = NULL;
+        d->source_cookie = delivery_selection_projection(d->cookie,d->selection_rules);
+        if (!d->source_cookie) return -1;
+    }
     d->inline_requested = d->inline_requested && d->public_seed && d->public_seed->inline_allowed;
     d->restart = ctx->req->restarts; d->phase = D_SOURCE_PERSONAL_QUEUED;
     VRT_l_req_hash_always_miss(ctx,0); VRT_l_req_hash_ignore_busy(ctx,0);
-    VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache public seed state conflict: current original-route resolver");
+    VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache public seed state conflict: %s",
+        retain_projection ? "fresh parent with request-local resolver hints" : "current original-route resolver");
     return 1;
 }
 static int public_seed_start(VRT_CTX, struct continuation *d) {

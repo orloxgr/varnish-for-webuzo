@@ -43,6 +43,9 @@ class ConflictThenDecline(ProjectedPublications):
             reply=control(self.get,'host-ban',extra={'X-UltraCache-Object-Expression':
                 'obj.http.X-Cache-Object-Host == "example.test" && obj.http.X-Cache-Object-URL ~ ".*"'})
             assert reply[0]==200;self.controls.append(reply[0])
+        if role=='resolver-v1':
+            raw,fields=result
+            result=raw,fields+[('Set-Cookie','shared_metric=issued; Path=/')]
         return result
 
 
@@ -70,13 +73,65 @@ def run_conflict_then_guest_decline(get,app):
     status,fields,body=get('/finite-guest-decline','shared_metric=B',{'Accept':'text/html','X-Test-Visitor':'B'})
     assert status==200 and 'private:B' in body and 'private:guest' not in body
     assert 'X-UltraCache-Guest-Publication' not in dict(fields)
-    assert [row['role'] for row in app.route]==['resolver-v1','parent-v1','resolver-v1','parent-v1',None,None]
-    assert dict(fields).get('X-Test-Restart')=='6'
+    assert [row['role'] for row in app.route]==['resolver-v1','parent-v1','parent-v1',None,None]
+    assert dict(fields).get('X-Test-Restart')=='5'
     assert app.route[-1]['cookie']=='shared_metric=B' and app.controls==[200]
-    # Actual final D_RETURN occurs after prepare5; status200 must not be a
+    assert [v for k,v in fields if k.lower()=='set-cookie']==['shared_metric=issued; Path=/']
+    # Actual final D_RETURN occurs after prepare4; status200 must not be a
     # Too-many-restarts synth. Caller retains final native VSL and build receipt.
-    return dict(passed=True,status=status,backendStages=app.route,finalRestart=6,ordinaryGets=1,
+    return dict(passed=True,status=status,backendStages=app.route,finalRestart=5,ordinaryGets=1,
         explicitControls=2,scope='Real native finite conflict/decline path, mock application; not WP acceptance')
+
+
+class ConflictThenChangedProjection(ConflictThenDecline):
+    """A new parent independently changes its tuple: hints are not authority."""
+    def __init__(self):
+        super().__init__();self.parents=0
+
+    def __call__(self,path,headers):
+        import json
+        role=headers.get('X-UltraCache-Delivery-Public-Source-Role')
+        if role=='parent-v1':self.parents+=1
+        raw,fields=super().__call__(path,headers)
+        if self.parents>=2 and headers.get('X-UltraCache-Delivery-Phase')=='public-select':
+            value=json.loads(raw)
+            row=value.get('resolvedPublic') or value.get('selectedPublic',{}).get('resolvedPublic')
+            if row:row['locale']='fr_FR'
+            if role=='parent-v1' and self.parents==2:
+                # A changed pure-source tuple uses its existing explicit
+                # resolved outcome, never a captured body with mismatched input.
+                value={k:v for k,v in value.items() if k!='selectedPublic'}
+                value['resolvedPublic']=row
+                fields=[(k,'resolved' if k=='X-UltraCache-Delivery-Public-Source-Outcome' else v) for k,v in fields]
+            raw=json.dumps(value)
+        return raw,fields
+
+
+def run_conflict_then_changed_projection(get,app):
+    """Focused case2: a changed fresh tuple must execute the real resolver."""
+    app.get=get
+    declaration=control(get,enabled=True,names='',extra={
+        'X-UltraCache-Public-Selection-Guest-Version':'1',
+        'X-UltraCache-Public-Selection-Guest-Policy':GUEST_POLICY,
+        'X-UltraCache-Public-Selection-Public-Source-Version':'1',
+        'X-UltraCache-Public-Selection-Public-Source-Projection-Version':'1',
+        'X-UltraCache-Public-Selection-Guest-Public-ESI-Version':'1',
+        'X-UltraCache-Public-Selection-Reuse-Version':'1',
+        'X-UltraCache-Public-Selection-Reuse-Policy':'c'*64,
+        'X-UltraCache-Fragment-Delivery-Version':'1',
+        'X-UltraCache-Fragment-Delivery-Route':'/index.php',
+        'X-UltraCache-Fragment-Caching-Enabled':'1',
+        'X-UltraCache-Fragment-Public-Seed-Version':'1'})
+    assert declaration[0]==200
+    status,fields,body=get('/finite-changed-projection','shared_metric=B',{'Accept':'text/html','X-Test-Visitor':'B'})
+    assert status==200 and 'private:B' in body and 'private:guest' not in body
+    assert [r['role'] for r in app.route]==['resolver-v1','parent-v1','parent-v1','resolver-v1','parent-v1',None,None]
+    assert dict(fields).get('X-Test-Restart')=='7'
+    assert app.route[-1]['cookie']=='shared_metric=B' and app.controls==[200]
+    # Two real resolver executions issue two chronological browser fields.
+    assert [v for k,v in fields if k.lower()=='set-cookie']==['shared_metric=issued; Path=/']*2
+    return dict(passed=True,status=status,backendStages=app.route,finalRestart=7,ordinaryGets=1,
+        explicitControls=2,scope='Real native changed-parent tuple requires resolver; mock application')
 
 
 RESUME_STUBS=r'''
@@ -104,6 +159,8 @@ int main(void) {
     embedded->magic=OCSTASH_MAGIC;embedded->l=9;embedded->n=6;
     for(unsigned i=0;i<6;++i)embedded->ocs[i]=&objects[i];
     vmod_request_storage_managed(&context);
+    delivery_request_url(&context,"/fixture");
+    assert(!strcmp(http.hd[0].b,"/fixture"));
     d=original;fail_allocation=1;
     assert(!guest_resume_personal(&context,&d));
     assert(d.selection==original.selection && d.guest_requested==1 && d.guest_reply==1);

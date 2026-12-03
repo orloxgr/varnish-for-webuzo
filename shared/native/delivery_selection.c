@@ -864,6 +864,93 @@ done:
     return ok;
 }
 
+/* Additive actual-owner completion. The selected owner result is mandatory;
+ * optional guest bytes cannot replace it without the native input proof. */
+static int personal_selection_payload(struct reader *r, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **selected, struct delivery_public_selection **guest,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    unsigned seen = 0;
+    if (!take(r,'{')) return 0;
+    for (;;) {
+        struct text key;
+        unsigned bit;
+        if (!string(r,&key) || !take(r,':')) return 0;
+        if (equal(key,"selectedPublic")) bit = 1;
+        else if (equal(key,"guestPublic")) bit = 2;
+        else if (public_esi && equal(key,"guestComposition")) bit = 4;
+        else if (equal(key,"privateDocument")) bit = 8;
+        else return 0;
+        if (seen&bit) return 0;
+        seen |= bit;
+        if (bit == 1) {
+            if (!selected_public(r,policy,wordpress_policy,selected,0,1,reason)) return 0;
+        } else if (bit == 2 || bit == 4) {
+            if (*guest || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,guest,reason,bit == 4)) return 0;
+        } else if (!private_document_type(r,document,0)) return 0;
+        if (take(r,'}')) break;
+        if (!take(r,',')) return 0;
+    }
+    if (seen == 8) return 1;
+    if (seen != 1 && seen != 3 && seen != 5) return selection_reject(reason,"personal-alternatives");
+    if (*guest && (!delivery_public_projection_equal((*selected)->resolved,(*guest)->resolved) ||
+        strcmp((*selected)->manifest,(*guest)->guest_source_manifest) ||
+        strcmp((*selected)->parent->generation,(*guest)->guest_source_generation)))
+        return selection_reject(reason,"personal-source-binding");
+    return 1;
+}
+int delivery_personal_selection_parse(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **selected, struct delivery_public_selection **guest,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    struct reader r;
+    unsigned seen = 0;
+    int ok = 0;
+    if (reason) *reason = NULL;
+    if (!selected || !guest || !document) return selection_reject(reason,"personal-input");
+    *selected = NULL; *guest = NULL; *document = NULL;
+    if (!body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
+        !wordpress_policy || !guest_policy || !epoch || !delivery_selection_scope_valid(scope))
+        return selection_reject(reason,"personal-input");
+    r.buffer = malloc(length+1); r.length = length; r.offset = 0;
+    if (!r.buffer) return selection_reject(reason,"personal-allocation");
+    memcpy(r.buffer,body,length); r.buffer[length] = 0;
+    if (!take(&r,'{')) goto done;
+    for (;;) {
+        struct text key,text;
+        uint64_t schema;
+        unsigned bit;
+        if (!string(&r,&key) || !take(&r,':')) goto done;
+        if (equal(key,"schemaVersion")) bit = 1;
+        else if (equal(key,"requestId")) bit = 2;
+        else if (equal(key,"originalUrl")) bit = 4;
+        else if (equal(key,"personalSelection")) bit = 8;
+        else goto done;
+        if (seen&bit) goto done;
+        seen |= bit;
+        if (bit == 1) { if (!number(&r,&schema) || schema != 1) goto done; }
+        else if (bit == 2 || bit == 4) {
+            if (!string(&r,&text) || !equal(text,bit == 2 ? request_id : original_url)) {
+                selection_reject(reason,bit == 2 ? "personal-request-binding" : "personal-url-binding"); goto done;
+            }
+        } else if (!personal_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
+            selected,guest,document,reason,public_esi)) goto done;
+        if (take(&r,'}')) break;
+        if (!take(&r,',')) goto done;
+    }
+    whitespace(&r); ok = seen == 15 && r.offset == length;
+done:
+    free(r.buffer);
+    if (!ok) {
+        selection_reject(reason,"personal-grammar");
+        delivery_selection_free(*selected); *selected = NULL;
+        delivery_selection_free(*guest); *guest = NULL;
+        delivery_private_document_free(*document); *document = NULL;
+    }
+    return ok;
+}
+
 int delivery_inline_selection_parse(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,

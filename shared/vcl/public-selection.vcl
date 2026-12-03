@@ -4,6 +4,7 @@ sub scp_selection_context {
 }
 sub scp_public_source_diagnostic {
     unset resp.http.X-UltraCache-Delivery-Inline-Selection-Version;
+    unset resp.http.X-UltraCache-Delivery-Personal-Version;
     unset resp.http.X-UltraCache-Delivery-Public-Source-Version;
     unset resp.http.X-UltraCache-Delivery-Public-Source-Role;
     unset resp.http.X-UltraCache-Delivery-Public-Source-Outcome;
@@ -34,6 +35,14 @@ sub scp_selection_negotiate {
     }
     std.collect(req.http.X-UltraCache-Public-Selection-Public-Source-Version);
     std.collect(req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version);
+    std.collect(req.http.X-UltraCache-Public-Selection-Personal-Version);
+    if (req.http.X-UltraCache-Public-Selection-Personal-Version &&
+        (req.http.X-UltraCache-Public-Selection-Personal-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Guest-Version != "1")) {
+        return (synth(400,"Invalid personal selection declaration"));
+    }
     std.collect(req.http.X-UltraCache-Public-Selection-Inline-Version);
     if (req.http.X-UltraCache-Public-Selection-Inline-Version &&
         (req.http.X-UltraCache-Public-Selection-Inline-Version != "1" ||
@@ -118,6 +127,9 @@ sub scp_selection_capabilities {
         }
         if (cookie_handoff.selection_public_projection(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Public-Selection-Public-Source-Projection-Version = "1";
+        }
+        if (cookie_handoff.selection_personal(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+            set resp.http.X-UltraCache-VCL-Personal-Selection-Version = "1";
         }
         if (cookie_handoff.selection_inline(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Public-Selection-Inline-Version = "1";

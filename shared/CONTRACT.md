@@ -606,6 +606,34 @@ warm HITs retain zero backend work; parents with private slots retain one bound
 prepare per visit. See `COLD-PUBLIC-SELECTION.md` for lookup keys, scope and
 qualification boundaries. This does not add ESI to Basic or a generic issuer.
 
+### Combined actual-owner selection
+
+An application may register `personalSelectionVersion: 1` with
+`X-UltraCache-Public-Selection-Personal-Version: 1`; the native capabilities
+reply advertises `X-UltraCache-VCL-Personal-Selection-Version: 1`. An eligible
+projected PERSONAL prepare then sends the actual effective visitor Cookie with
+`X-UltraCache-Delivery-Personal-Version: 1` (compact feature bit 20). Existing
+bit positions and unnegotiated guest/inline operations remain unchanged.
+
+The acknowledged JSON operation contains `personalSelection` with mandatory
+`selectedPublic` and at most one optional `guestPublic` or `guestComposition`;
+`privateDocument` is an exclusive alternative. The owner result independently
+binds to the freshly captured public source. Optional guest admission requires
+the existing input recipe to match absence for both original and effective
+Cookie inputs and authentic issuer-cookie work. Relevant or ambiguous emitted
+cookie names decline only the optional guest. The same captured owner result
+and all chronological Set-Cookie fields are retained, without another render.
+Guest freshness cannot exceed either owner-result or source freshness.
+Genuine undeclared application responses retain their original private streaming
+path; malformed declared protocol responses remain errors.
+
+Content-only public invalidation discards old bodies, claims and private reuse
+state while retaining valid request-local resolver hints. Declaration, registry
+or private-authority changes require resolution again. A new source independently
+confirms its expected inputs before admission. Original lookup identity and
+finite retry history are preserved, and final cookie handoff follows the final
+current-source fence. Basic remains independent of this application protocol.
+
 ### Observed issuer delivery without private fragments
 
 The separate Cookie-Delivery version1 contract permits a signed observed-issuer

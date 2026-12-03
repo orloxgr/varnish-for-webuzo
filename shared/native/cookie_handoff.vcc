@@ -163,6 +163,11 @@ $Restrict vcl_synth
 
 Negotiated actual public tuple/resolver outcome on the same selection owner.
 
+$Function BOOL selection_personal(STRING site, STRING host, STRING scope)
+$Restrict vcl_recv vcl_synth
+
+Read the exact-scope actual-owner selection declaration.
+
 $Function BOOL selection_inline(STRING site, STRING host, STRING scope)
 $Restrict vcl_synth
 

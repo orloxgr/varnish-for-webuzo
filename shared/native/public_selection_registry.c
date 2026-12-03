@@ -44,10 +44,10 @@ struct public_declaration {
     char *site, *host, *scope, *wordpress_policy, *names, *guest_policy;
     unsigned public_source;
     unsigned public_projection;
-    unsigned inline_selection;
+    unsigned inline_selection, personal_selection;
     unsigned guest_public_esi;
     unsigned public_seed;
-    uint64_t public_fill_revision;
+    uint64_t public_fill_revision, identity;
     struct public_fill_receipt *public_fills; /* authority metadata only, no bytes */
     unsigned backend_features;
     unsigned parent_enabled; /* metadata/fragment authority may remain active */
@@ -225,6 +225,8 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
             HDR("X-UltraCache-Public-Selection-Public-Source-Projection-Version"),"1");
         next->inline_selection = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Inline-Version"),"1");
+        next->personal_selection = delivery_header_equals(ctx->http_req,
+            HDR("X-UltraCache-Public-Selection-Personal-Version"),"1");
         next->guest_public_esi = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Guest-Public-ESI-Version"),"1");
         next->public_seed = next->guest_public_esi && next->public_source && next->public_projection &&
@@ -234,6 +236,10 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         if (!next->site || !next->host || !next->scope || !next->wordpress_policy || !next->names || !next->guest_policy) { public_declaration_free(next); return 0; }
     }
     pthread_mutex_lock(&lock);
+    if (next) {
+        if (serial == UINT64_MAX) { pthread_mutex_unlock(&lock); public_declaration_free(next); return 0; }
+        next->identity = ++serial;
+    }
     p = &public_declarations;
     while (*p && (strcmp((*p)->site,site) || strcmp((*p)->host,host) || strcmp((*p)->scope,scope))) p = &(*p)->next;
     if (*p) {
@@ -243,8 +249,11 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         if (next && !strcmp(old->wordpress_policy,next->wordpress_policy) &&
             !strcmp(old->names,next->names) && !strcmp(old->guest_policy,next->guest_policy) &&
             old->public_source == next->public_source && old->public_projection == next->public_projection &&
-            old->inline_selection == next->inline_selection && old->guest_public_esi == next->guest_public_esi &&
-            old->public_seed == next->public_seed) {
+            old->inline_selection == next->inline_selection && old->personal_selection == next->personal_selection &&
+            old->guest_public_esi == next->guest_public_esi &&
+            old->public_seed == next->public_seed && old->backend_features == next->backend_features &&
+            old->parent_enabled == next->parent_enabled) {
+            next->identity = old->identity;
             next->public_fill_revision = old->public_fill_revision;
             next->public_fills = old->public_fills; old->public_fills = NULL;
             memcpy(next->guest_inputs,old->guest_inputs,sizeof(old->guest_inputs));
@@ -334,6 +343,16 @@ VCL_BOOL vmod_selection_public_projection(VRT_CTX, VCL_STRING site, VCL_STRING h
     available = p && p->public_projection;
     pthread_mutex_unlock(&lock); return available;
 }
+VCL_BOOL vmod_selection_personal(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    const struct public_declaration *p;
+    int available;
+    (void)ctx;
+    if (!site || !host || !delivery_selection_scope_valid(scope)) return 0;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->personal_selection;
+    pthread_mutex_unlock(&lock); return available;
+}
+
 VCL_BOOL vmod_selection_inline(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
     struct public_declaration *p;
     int available;
@@ -456,6 +475,36 @@ static int guest_fill_inputs_equal(const struct delivery_reuse_recipe *recipe, c
     return valid;
 }
 
+/* An absent incoming identity is not anonymous proof when the actual owner
+ * just issued that identity. Use the same recipe/normalizer for chronological
+ * issuer work; unrelated metric fields stay eligible without dropping them. */
+static int guest_issuer_inputs_equal(const struct continuation *d, const struct delivery_reuse_recipe *recipe) {
+    const struct fields *field;
+    int equal = 1;
+    pthread_mutex_lock(&lock);
+    for (field = d->association.owner->fields; equal && field; field = field->next) {
+        const char *start, *end, *equals;
+        char *pair;
+        size_t length;
+        if (!delivery_header_name(field->line,"Set-Cookie")) { equal = 0; break; }
+        start = strchr(field->line,':');
+        if (!start) { equal = 0; break; }
+        ++start; while (*start == ' ' || *start == '\t') ++start;
+        end = strchr(start,';'); if (!end) end = start+strlen(start);
+        equals = memchr(start,'=',(size_t)(end-start));
+        if (!equals) { equal = 0; break; }
+        length = (size_t)(equals-start);
+        /* Set-Cookie name syntax differs from incoming PHP Cookie parsing.
+         * Refuse ambiguous browser-normalized names before recipe projection;
+         * only presence matters, never inspect or copy the actual value. */
+        if (!delivery_cookie_name(start,length) || length > SIZE_MAX-3 ||
+            !(pair = malloc(length+3))) { equal = 0; break; }
+        memcpy(pair,start,length); memcpy(pair+length,"=1",3);
+        equal = guest_fill_inputs_equal(recipe,pair); free(pair);
+    }
+    pthread_mutex_unlock(&lock); return equal;
+}
+
 /* Attach evidence to the authenticated complete publication owner. A cache
  * MISS can never create this from a Shared visitor's request or strip cookies. */
 static void guest_inputs_remember(VRT_CTX, struct continuation *d, struct delivery_public_selection *s) {
@@ -561,8 +610,10 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     struct public_declaration *declaration;
     const char *host = NULL, *method = ctx->http_req->hd[HTTP_HDR_METHOD].b;
     char *names = NULL, *wordpress_policy = NULL, *scope = NULL, *actions;
-    int has_variant, found, guest, paired, source_available = 0, projection_available = 0, inline_available = 0, before_lookup;
+    int has_variant, found, guest, paired, source_available = 0, projection_available = 0, inline_available = 0, personal_available = 0, before_lookup;
     struct guest_request *g = guest_context(ctx);
+    int fallback = !reselect && cold && vmod_guest_fallback_ready(ctx);
+    int restore_guest = 0;
     unsigned i;
     if ((reselect ? (!d || d->phase != D_RESELECT_READY || !d->reselect_attempted || d->failed ||
             d->selection_entry || ctx->req->restarts != d->restart+2) :
@@ -580,6 +631,20 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         source_available = declaration->public_source;
         projection_available = declaration->public_projection;
         inline_available = declaration->inline_selection;
+        personal_available = declaration->personal_selection;
+        /* The ordinary-parent probe kept the guest key disabled through its
+         * real lookup and this entry guard. Only its genuine cold MISS may
+         * request optional guest compilation again, under the same current
+         * declaration. This requests work; the actual recipe/issuer proofs
+         * still decide whether the result can become a complete guest. */
+        restore_guest = fallback && source_available && projection_available && g &&
+            !g->warm_requested && g->projected_fill && g->key && g->native_policy &&
+            !strcmp(g->native_policy,policy) && g->wordpress_policy &&
+            !strcmp(g->wordpress_policy,declaration->wordpress_policy) &&
+            g->scope && !strcmp(g->scope,declaration->scope) &&
+            g->policy && !strcmp(g->policy,declaration->guest_policy) &&
+            g->epoch && !strcmp(g->epoch,public_registry_epoch) &&
+            g->public_esi == declaration->guest_public_esi;
     }
     pthread_mutex_unlock(&lock);
     if (!found) return reselect ? -1 : 0;
@@ -590,7 +655,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         !public_projection_lookup_variant(ctx,rules,g)) {
         free(actions); free(wordpress_policy); free(scope); return -1;
     }
-    guest = !reselect && g && (g->eligible || g->projected_fill) && !g->disabled && g->key &&
+    guest = !reselect && g && (g->eligible || g->projected_fill) && (!g->disabled || restore_guest) && g->key &&
         !strcmp(g->wordpress_policy,wordpress_policy) && !strcmp(g->scope,scope);
     paired = !reselect && cold && source_available && projection_available && g && g->warm_valid && g->warm_public &&
         vmod_fragment_caching(ctx,site,host,ctx->http_req->hd[HTTP_HDR_URL].b);
@@ -604,6 +669,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     if (!reselect) d = calloc(1,sizeof(*d));
     if (!d) { free(actions); free(wordpress_policy); free(scope); return -1; }
     priv->priv = d; priv->methods = &delivery_methods;
+    if (restore_guest) g->disabled = 0;
     if (reselect) {
         close_owner(&d->association);
         free(d->target); d->target = NULL;
@@ -623,6 +689,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         free(d->reuse_scope); d->reuse_scope = NULL; d->reuse_negotiated = 0;
         cold = !has_variant;
     }
+    d->personal_available = personal_available && (!g || !g->warm_requested);
     d->phase = D_FAILED; d->selection_entry = 1; d->cold_entry = cold;
     if (paired) {
         /* Reuse the exact ordinary guest identity constructor. Only this
@@ -691,7 +758,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     snprintf(d->request_id,sizeof(d->request_id),"%" PRIu64,entry->key);
     if (!public_seed_capture(ctx,d)) return -1;
     d->restart = ctx->req->restarts; d->phase = D_PREPARE;
-    if (g && g->disabled) g->fallback_restart = 0;
+    if (g && (g->disabled || fallback)) g->fallback_restart = 0;
     http_ForceHeader(ctx->http_req,h_key,d->request_id);
     http_Unset(ctx->http_req,H_Accept_Encoding);
     /* This is the actual application route, which may be a ranged download.
@@ -722,7 +789,37 @@ static int guest_resume_personal(VRT_CTX, struct continuation *d) {
     d->guest_declined = 1; d->source_next = SOURCE_PERSONAL;
     return 1;
 }
+static int personal_selection_parse(VRT_CTX, struct continuation *d) {
+    struct delivery_public_selection *guest = NULL;
+    int ok = delivery_personal_selection_parse(d->body,d->length,d->request_id,d->url,
+        d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
+        &d->selection,&guest,&d->document,&d->diagnostic_reason,d->guest_public_esi);
+    if (!ok) return 0;
+    /* Mandatory owner response must bind independently to the fresh pure
+     * parent, even when an optional guest would otherwise have equal inputs. */
+    if (!d->document && (d->source_declined || d->source_unstable ||
+        !delivery_public_projection_equal(d->selection->resolved,d->projection) ||
+        !d->source_manifest || strcmp(d->selection->manifest,d->source_manifest) ||
+        strcmp(d->selection->parent->generation,d->source_generation))) {
+        d->diagnostic_reason = "personal-source-binding"; ok = 0;
+    }
+    if (ok && guest && d->guest_requested && d->selection->parent->fresh_remaining &&
+        guest->parent->fresh_remaining &&
+        guest_fill_inputs_equal(guest->guest_inputs,d->cookie) &&
+        guest_fill_inputs_equal(guest->guest_inputs,delivery_personal_cookie(d)) &&
+        guest_issuer_inputs_equal(d,guest->guest_inputs)) {
+        if (guest->parent->fresh_remaining > d->selection->parent->fresh_remaining)
+            guest->parent->fresh_remaining = d->selection->parent->fresh_remaining;
+        delivery_selection_free(d->selection); d->selection = guest; guest = NULL;
+    } else if (ok) {
+        guest_disable(ctx); d->guest_requested = 0;
+    }
+    delivery_selection_free(guest);
+    return ok && public_selection_accept(ctx,d);
+}
+
 static int public_selection_parse(VRT_CTX, struct continuation *d) {
+    if (d->personal_reply) return personal_selection_parse(ctx,d);
     if (d->guest_reply) {
         if (!d->guest_requested) { d->diagnostic_reason = "guest-not-requested"; return 0; }
         if (!delivery_guest_selection_parse_diagnostic(d->body,d->length,d->request_id,d->url,
