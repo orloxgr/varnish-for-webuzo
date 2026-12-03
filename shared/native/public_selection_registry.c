@@ -708,6 +708,15 @@ static int guest_resume_personal(VRT_CTX, struct continuation *d) {
     if (d->warm_pair && d->warm_source) return warm_parent_select(ctx,d);
     /* Existing original-input continuation, not another owner/renderer. Never
      * publish a projected guest whose private inputs differ from this visitor. */
+    /* A prior source conflict reserved its own finite resolver/parent path.
+     * Declining this guest adds one real personal prepare and its final return.
+     * Reserve both before changing ownership/flags, through the same TASK owner
+     * which grows request storage together with the request-local allowance. */
+    if (ctx->req->restarts > UINT_MAX-2 ||
+        !delivery_request_restarts(ctx,ctx->req->restarts+2)) {
+        d->diagnostic_reason = "guest-personal-restart-capacity";
+        return 0;
+    }
     delivery_selection_free(d->selection); d->selection = NULL;
     guest_disable(ctx); d->guest_requested = d->guest_reply = 0;
     d->guest_declined = 1; d->source_next = SOURCE_PERSONAL;
