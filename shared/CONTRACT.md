@@ -634,6 +634,20 @@ confirms its expected inputs before admission. Original lookup identity and
 finite retry history are preserved, and final cookie handoff follows the final
 current-source fence. Basic remains independent of this application protocol.
 
+### Original-Cookie inline selection
+
+The additive `X-UltraCache-Public-Selection-Inline-Cookie-Version: 1`
+registration and matching `X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version: 1`
+acknowledgement permit operation `X-UltraCache-Delivery-Inline-Selection-Version: 2`
+for the existing eligible Shared/Variant projected candidate. It preserves the
+original Cookie and uses the actual-owner `personalSelection` grammar above.
+The mandatory actual result survives an absent or unequal optional guest proof
+with zero shared freshness; it is not replayed through another application render.
+Declaration identity, projection, provider and issuer-input checks remain
+authoritative. Version 1 keeps its absent-Cookie contract. See
+`../docs/inline-selection.md` and `PUBLIC-FRAGMENT-SEED.md` for rendering versus
+retention OFF and mixed-parent handling.
+
 ### Observed issuer delivery without private fragments
 
 The separate Cookie-Delivery version1 contract permits a signed observed-issuer

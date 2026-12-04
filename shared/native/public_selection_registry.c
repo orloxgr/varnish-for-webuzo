@@ -36,6 +36,7 @@ struct public_fill_receipt {
     struct public_fill_receipt *next;
     char token[65];
     unsigned state; /* 0 pending, 1 committed, 2 revoked */
+    unsigned pure_parent; /* canonical empty expanded-private closure */
     double deadline;
     uint64_t revision;
 };
@@ -44,7 +45,7 @@ struct public_declaration {
     char *site, *host, *scope, *wordpress_policy, *names, *guest_policy;
     unsigned public_source;
     unsigned public_projection;
-    unsigned inline_selection, personal_selection;
+    unsigned inline_selection, inline_cookie_selection, personal_selection;
     unsigned guest_public_esi;
     unsigned public_seed;
     uint64_t public_fill_revision, identity;
@@ -225,6 +226,9 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
             HDR("X-UltraCache-Public-Selection-Public-Source-Projection-Version"),"1");
         next->inline_selection = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Inline-Version"),"1");
+        next->inline_cookie_selection = next->inline_selection && next->public_source && next->public_projection &&
+            next->guest_policy && *next->guest_policy && delivery_header_equals(ctx->http_req,
+                HDR("X-UltraCache-Public-Selection-Inline-Cookie-Version"),"1");
         next->personal_selection = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Personal-Version"),"1");
         next->guest_public_esi = delivery_header_equals(ctx->http_req,
@@ -249,7 +253,9 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         if (next && !strcmp(old->wordpress_policy,next->wordpress_policy) &&
             !strcmp(old->names,next->names) && !strcmp(old->guest_policy,next->guest_policy) &&
             old->public_source == next->public_source && old->public_projection == next->public_projection &&
-            old->inline_selection == next->inline_selection && old->personal_selection == next->personal_selection &&
+            old->inline_selection == next->inline_selection &&
+            old->inline_cookie_selection == next->inline_cookie_selection &&
+            old->personal_selection == next->personal_selection &&
             old->guest_public_esi == next->guest_public_esi &&
             old->public_seed == next->public_seed && old->backend_features == next->backend_features &&
             old->parent_enabled == next->parent_enabled) {
@@ -361,6 +367,15 @@ VCL_BOOL vmod_selection_inline(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_ST
     available = p && p->inline_selection;
     pthread_mutex_unlock(&lock); return available;
 }
+VCL_BOOL vmod_selection_inline_cookie(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    const struct public_declaration *p;
+    int available;
+    (void)ctx;
+    if (!site || !host || !delivery_selection_scope_valid(scope)) return 0;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->inline_cookie_selection;
+    pthread_mutex_unlock(&lock); return available;
+}
 VCL_BOOL vmod_selection_guest_public_esi(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
     struct public_declaration *p; int available;
     (void)ctx;
@@ -428,7 +443,10 @@ VCL_VOID vmod_guest_select(VRT_CTX, VCL_STRING site, VCL_STRING policy, VCL_STRI
         !site || !public_policy(policy) || !http_GetHdr(ctx->http_req,H_Host,&host)) return;
     pthread_mutex_lock(&lock);
     p = public_declaration_for_url(site,host,ctx->http_req->hd[HTTP_HDR_URL].b);
-    if (p && p->parent_enabled && fragment_cache_allowed_locked(site,host,ctx->http_req->hd[HTTP_HDR_URL].b) &&
+    /* Classification and the authenticated delivery context do not grant
+     * storage. Retention OFF still needs the actual original-route selection
+     * and its signed request-local rows; the storage owners enforce OFF. */
+    if (p && p->parent_enabled &&
         *p->guest_policy && (!public || (p->public_source && p->public_projection))) {
         g->policy = strdup(p->guest_policy); g->wordpress_policy = strdup(p->wordpress_policy);
         g->scope = strdup(p->scope); g->epoch = strdup(public_registry_epoch);
@@ -610,7 +628,8 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     struct public_declaration *declaration;
     const char *host = NULL, *method = ctx->http_req->hd[HTTP_HDR_METHOD].b;
     char *names = NULL, *wordpress_policy = NULL, *scope = NULL, *actions;
-    int has_variant, found, guest, paired, source_available = 0, projection_available = 0, inline_available = 0, personal_available = 0, before_lookup;
+    int has_variant, found, guest, paired, source_available = 0, projection_available = 0, inline_available = 0, inline_cookie_available = 0, personal_available = 0, before_lookup;
+    uint64_t declaration_identity = 0;
     struct guest_request *g = guest_context(ctx);
     int fallback = !reselect && cold && vmod_guest_fallback_ready(ctx);
     int restore_guest = 0;
@@ -631,6 +650,8 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         source_available = declaration->public_source;
         projection_available = declaration->public_projection;
         inline_available = declaration->inline_selection;
+        inline_cookie_available = declaration->inline_cookie_selection;
+        declaration_identity = declaration->identity;
         personal_available = declaration->personal_selection;
         /* The ordinary-parent probe kept the guest key disabled through its
          * real lookup and this entry guard. Only its genuine cold MISS may
@@ -743,8 +764,9 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
         d->source_stage = projection_available ? SOURCE_RESOLVER : SOURCE_CAPTURE;
         /* This additive operation runs the real original route. Never grant
          * it by deleting a Shared cookie or reusing an authenticated Warm. */
-        d->inline_requested = inline_available && projection_available && guest && g->eligible &&
-            !g->warm_requested && !d->cookie && !http_CountHdr(ctx->http_req,H_Authorization);
+        d->inline_requested = projection_available && guest
+            ? inline_selection_operation(ctx,d,g,inline_available,inline_cookie_available) : INLINE_NONE;
+        d->inline_declaration_identity = d->inline_requested == INLINE_ORIGINAL_COOKIE ? declaration_identity : 0;
     }
     if (!reselect) for (i = 0; i < 6; ++i)
         if (!delivery_copy_header(ctx->http_req,conditional_headers[i],&d->conditional[i])) return -1;
@@ -848,12 +870,23 @@ static int public_selection_accept(VRT_CTX, struct continuation *d) {
     struct delivery_public_selection *s;
     struct delivery_header *header;
     struct fields **tail = &d->public_headers;
+    int retaining;
     if (d->document) return 1;
     /* An unavailable source supplied no public-parent provenance. Complete the
      * same real visitor privately; never publish its newly rendered page as
      * an inferred replacement for the missing pure public source. */
     if (d->source_declined) { d->diagnostic_reason = "source-declined"; return 0; }
     s = d->selection;
+    pthread_mutex_lock(&lock); retaining = fragment_cache_allowed_locked(d->site,d->host,d->url); pthread_mutex_unlock(&lock);
+    if (!retaining && s->guest &&
+        !(s->guest_composition && s->guest_inputs && !s->guest_inputs->occurrences)) {
+        /* Public boundaries alone do not prove an unexpanded parent: mixed
+         * compositions also contain inline private/nonce work. Only the
+         * existing canonical, explicitly empty private closure proves that
+         * the raw parent can retain its independent HTML lifetime while OFF. */
+        s->parent->fresh_remaining = 0;
+        d->inline_ephemeral = 1;
+    }
     if (d->source_projected && (d->source_unstable ||
         !delivery_public_projection_equal(s->resolved,d->projection))) { d->diagnostic_reason = "selection-public-projection"; return 0; }
     if (d->source_stage == SOURCE_PERSONAL && !d->source_declined &&
@@ -904,22 +937,44 @@ static int public_selection_accept(VRT_CTX, struct continuation *d) {
     return 1;
 }
 static int inline_selection_parse(VRT_CTX, struct continuation *d) {
-    struct delivery_public_selection *source = NULL;
+    struct delivery_public_selection *source = NULL, *guest = NULL;
     struct delivery_public_projection *projection = NULL;
     const struct delivery_public_projection *resolved;
     char *header = NULL, *cookie = NULL;
-    int ok = delivery_inline_selection_parse_extended(d->body,d->length,d->request_id,d->url,
-        d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
-        &source,&d->selection,&d->document,&d->diagnostic_reason,d->guest_public_esi);
+    int ok;
+    if (d->inline_requested == INLINE_ORIGINAL_COOKIE) {
+        /* Reuse the actual-owner grammar: the optional guest can never erase
+         * the mandatory original result when its declared inputs differ. */
+        ok = delivery_personal_selection_parse(d->body,d->length,d->request_id,d->url,
+            d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
+            &d->selection,&guest,&d->document,&d->diagnostic_reason,d->guest_public_esi);
+    } else {
+        ok = delivery_inline_selection_parse_extended(d->body,d->length,d->request_id,d->url,
+            d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
+            &source,&d->selection,&d->document,&d->diagnostic_reason,d->guest_public_esi);
+    }
     if (!ok) goto done;
     if (d->document) {
         guest_disable(ctx); d->guest_requested = 0;
         d->source_declined = 1; d->source_stage = SOURCE_COMPLETE;
         goto done;
     }
+    if (d->inline_requested == INLINE_ORIGINAL_COOKIE) {
+        const struct public_declaration *p;
+        int current;
+        /* PUBLIC admission needs the same accepted application declaration,
+         * including when fragment caching supplied no public-seed context.
+         * An actual privateDocument above belongs only to its original visitor. */
+        pthread_mutex_lock(&lock); p = public_declaration(d->site,d->host,d->selection_scope);
+        current = p && p->parent_enabled && p->inline_cookie_selection &&
+            p->identity == d->inline_declaration_identity &&
+            !strcmp(p->wordpress_policy,d->wordpress_policy);
+        pthread_mutex_unlock(&lock);
+        if (!current) { d->diagnostic_reason = "inline-declaration-changed"; ok = 0; goto done; }
+    }
     resolved = source ? source->resolved : d->selection->resolved;
-    /* A changed public tuple belongs to the existing resolver/capture path,
-     * never to this absent-Cookie input shortcut. */
+    /* A changed public tuple cannot admit these bytes under another input.
+     * The application can return its same-original privateDocument instead. */
     cookie = delivery_public_projection_cookie(resolved,d->selection_rules);
     header = delivery_public_projection_header(resolved);
     ok = cookie && d->lookup_variant && !strcmp(cookie,d->lookup_variant) && header &&
@@ -933,15 +988,27 @@ static int inline_selection_parse(VRT_CTX, struct continuation *d) {
     d->source_deadline = d->prepare_response_time+(double)(source ?
         source->parent->fresh_remaining : d->selection->parent->fresh_remaining);
     if (!d->source_manifest) { ok = 0; goto done; }
+    if (d->inline_requested == INLINE_ORIGINAL_COOKIE && guest && d->guest_requested &&
+        d->selection->parent->fresh_remaining && guest->parent->fresh_remaining &&
+        guest_fill_inputs_equal(guest->guest_inputs,d->cookie) &&
+        guest_fill_inputs_equal(guest->guest_inputs,delivery_personal_cookie(d)) &&
+        guest_issuer_inputs_equal(d,guest->guest_inputs)) {
+        if (guest->parent->fresh_remaining > d->selection->parent->fresh_remaining)
+            guest->parent->fresh_remaining = d->selection->parent->fresh_remaining;
+        source = d->selection; d->selection = guest; guest = NULL;
+    }
     if (!d->selection->guest) {
-        /* The strict parser permits only a zero-freshness ephemeral parent.
-         * Its real fragments/cookies belong to this visitor, not a guest HIT. */
+        /* V1's parser already requires zero freshness. V2 keeps the original
+         * owner's real fragments/cookies when optional guest proof is absent
+         * or differs, without publishing them or replaying the application. */
+        d->selection->parent->fresh_remaining = 0;
         guest_disable(ctx); d->guest_requested = 0; d->inline_ephemeral = 1;
     }
     d->source_stage = SOURCE_PERSONAL;
     ok = public_selection_accept(ctx,d);
 done:
     free(header); free(cookie); delivery_public_projection_free(projection);
+    delivery_selection_free(guest);
     delivery_selection_free(source);
     return ok;
 }

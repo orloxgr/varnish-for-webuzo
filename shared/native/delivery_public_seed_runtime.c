@@ -23,7 +23,8 @@ static int public_seed_authority_current(const struct continuation *d) {
     const struct public_declaration *p = s ? public_declaration(d->site,d->host,s->scope) : NULL;
     const struct reuse_scope *owner = s ? reuse_scope_find(d->site,d->host,s->scope) : NULL;
     return s && p && p->public_seed && p->identity == s->declaration_identity &&
-        !strcmp(public_registry_epoch,s->registry_epoch) && reuse_scope_ready(owner) && !owner->fragment_cache_disabled &&
+        !strcmp(public_registry_epoch,s->registry_epoch) && reuse_scope_ready(owner) &&
+        owner->fragment_cache_disabled == s->fragment_cache_disabled &&
         !strcmp(owner->incarnation,s->incarnation) && !strcmp(owner->revision,s->scope_revision) &&
         !strcmp(owner->native_policy,d->selection_policy) && !strcmp(p->wordpress_policy,d->wordpress_policy);
 }
@@ -57,17 +58,18 @@ static int public_seed_capture(VRT_CTX, struct continuation *d) {
     pthread_mutex_lock(&lock);
     p = public_declaration(d->site,d->host,d->selection_scope);
     owner = reuse_scope_find(d->site,d->host,d->selection_scope);
-    if (!p || !p->public_seed || !reuse_scope_ready(owner) || owner->fragment_cache_disabled) { pthread_mutex_unlock(&lock); return 1; }
+    if (!p || !p->public_seed || !reuse_scope_ready(owner)) { pthread_mutex_unlock(&lock); return 1; }
     s = calloc(1,sizeof(*s)); r = calloc(1,sizeof(*r));
     if (!s || !r) { free(s); free(r); pthread_mutex_unlock(&lock); return 0; }
     if (serial == UINT64_MAX) { free(s); free(r); pthread_mutex_unlock(&lock); return 0; }
     snprintf(identity,sizeof(identity),"%s/%" PRIu64,public_registry_epoch,++serial);
     s->scope = strdup(p->scope); s->revision = p->public_fill_revision;
+    s->fragment_cache_disabled = owner->fragment_cache_disabled;
     s->declaration_identity = p->identity; memcpy(s->registry_epoch,public_registry_epoch,65);
     s->guest_disabled = guest ? guest->disabled : 1;
     s->guest_requested = d->guest_requested || d->guest_complete;
-    s->inline_allowed = p->inline_selection && s->guest_requested && !s->guest_disabled &&
-        guest && guest->eligible && !d->cookie && !guest->warm_requested;
+    s->inline_allowed = s->guest_requested && !s->guest_disabled
+        ? inline_selection_operation(ctx,d,guest,p->inline_selection,p->inline_cookie_selection) : INLINE_NONE;
     memcpy(s->incarnation,owner->incarnation,65); memcpy(s->scope_revision,owner->revision,65);
     if (!s->scope || !delivery_selection_digest((const unsigned char *)identity,strlen(identity),s->receipt)) {
         free(s->scope); free(s); free(r); pthread_mutex_unlock(&lock); return 0;
@@ -93,12 +95,22 @@ static void public_seed_free(struct continuation *d) {
     r = public_seed_receipt(d); if (r && !r->state) r->state = 2;
     pthread_mutex_unlock(&lock);
     free(s->scope); free(s->ticket); free(s->operation); free(s->expected_url); free(s->missing);
+    while (s->failed) {
+        struct delivery_fragment_failure *f = s->failed;
+        s->failed = f->next; free(f->url); free(f->code); free(f);
+    }
     delivery_fragment_batch_free(s->plan); delivery_free_fragments(s->rows); free(s); d->public_seed = NULL;
 }
 static const struct delivery_fragment *public_seed_named(const struct continuation *d, const char *url) {
     const struct delivery_fragment *f;
     if (!d || !d->public_seed || !url) return NULL;
     for (f = d->public_seed->rows; f; f = f->next) if (!strcmp(f->url,url)) return f;
+    return NULL;
+}
+static const struct delivery_fragment_failure *public_seed_failed_named(const struct continuation *d, const char *url) {
+    const struct delivery_fragment_failure *f;
+    if (!d || !d->public_seed || !url) return NULL;
+    for (f = d->public_seed->failed; f; f = f->next) if (!strcmp(f->url,url)) return f;
     return NULL;
 }
 static int public_seed_accept(VRT_CTX, struct continuation *d, struct delivery_public_selection *selection) {
@@ -135,10 +147,18 @@ static int public_seed_accept(VRT_CTX, struct continuation *d, struct delivery_p
     for (row = selection->public_fragments; row; row = row->next) {
         for (request = s->plan->requested; request && strcmp(request->url,row->url); request = request->next) {}
         if (!request) return 0;
+        /* Authenticated bytes remain usable in this request, but OFF never
+         * inherits a positive storage grant, including from an older producer. */
+        if (s->fragment_cache_disabled) row->cache_ttl = row->cache_deadline = 0;
         if (row->cache_ttl) row->cache_deadline = fmin(row->cache_deadline,d->prepare_response_time+(double)row->cache_ttl);
     }
     s->ticket = strdup(selection->public_fragment_ticket);
     if (!s->ticket) return 0;
+    pthread_mutex_lock(&lock);
+    receipt = public_seed_receipt(d);
+    if (receipt) receipt->pure_parent = selection->guest_composition && selection->guest_inputs &&
+        !selection->guest_inputs->occurrences;
+    pthread_mutex_unlock(&lock);
     s->rows = selection->public_fragments; selection->public_fragments = NULL; s->parsed = 1;
     (void)ctx; return 1;
 }
@@ -171,7 +191,7 @@ static int public_seed_restart_current(VRT_CTX, struct continuation *d) {
     int retain_projection;
     unsigned guest_disabled = d->public_seed->guest_disabled;
     unsigned guest_requested = d->public_seed->guest_requested;
-    unsigned inline_allowed = d->public_seed->inline_allowed;
+    enum inline_selection_version inline_allowed = d->public_seed->inline_allowed;
     if (d->public_seed_retried || !g || !d->selection_rules || ctx->req->restarts > UINT_MAX-4 ||
         !delivery_request_restarts(ctx,ctx->req->restarts+4) || !delivery_restore(ctx,d))
         return -2; /* explicit state conflict, never an empty success */
@@ -228,14 +248,17 @@ static int public_seed_restart_current(VRT_CTX, struct continuation *d) {
         !strcmp(previous.incarnation,d->public_seed->incarnation) &&
         !strcmp(previous.scope_revision,d->public_seed->scope_revision);
     if (retain_projection) {
-        d->source_next = SOURCE_CAPTURE; d->inline_requested = 0;
+        d->source_next = SOURCE_CAPTURE; d->inline_requested = INLINE_NONE;
     } else {
         public_seed_clear_string(&d->source_cookie); public_seed_clear_string(&d->resolver_cookie);
         public_seed_clear_string(&d->projection_header); delivery_public_projection_free(d->projection); d->projection = NULL;
         d->source_cookie = delivery_selection_projection(d->cookie,d->selection_rules);
         if (!d->source_cookie) return -1;
     }
-    d->inline_requested = d->inline_requested && d->public_seed && d->public_seed->inline_allowed;
+    if (!d->public_seed || d->inline_requested != d->public_seed->inline_allowed)
+        d->inline_requested = INLINE_NONE;
+    d->inline_declaration_identity = d->inline_requested == INLINE_ORIGINAL_COOKIE
+        ? d->public_seed->declaration_identity : 0;
     d->restart = ctx->req->restarts; d->phase = D_SOURCE_PERSONAL_QUEUED;
     VRT_l_req_hash_always_miss(ctx,0); VRT_l_req_hash_ignore_busy(ctx,0);
     VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache public seed state conflict: %s",
@@ -303,6 +326,12 @@ static int public_seed_recv(VRT_CTX, struct continuation *d) {
     if (!vmod_request_query(ctx) && query) http_ForceHeader(ctx->http_req,HDR("X-SCP-Query"),query+1);
     if (!vmod_request_header(ctx,"X-SCP-Cookie-Handoff",d->request_id)) http_ForceHeader(ctx->http_req,h_key,d->request_id);
     http_Unset(ctx->http_req,H_Cookie); http_Unset(ctx->http_req,H_Authorization); http_Unset(ctx->http_req,h_private_key);
+    /* This dispatch is cookie-free, just like its public ESI child. The first
+     * restart may still carry the parent's classification reuse marker. Let
+     * the ordinary classifier derive the current empty-cookie variant/Vary;
+     * never restore that saved parent variant into this signed fragment key. */
+    http_Unset(ctx->http_req,HDR("X-SCP-Admin-Reuse"));
+    http_Unset(ctx->http_req,h_lookup_variant);
     for (unsigned i = 0; i < 6; ++i) http_Unset(ctx->http_req,conditional_headers[i]);
     return WS_Overflowed(ctx->ws) ? -1 : 0; /* actual ordinary recv/hash/Vary */
 }
@@ -340,7 +369,7 @@ static int public_seed_hot(VRT_CTX, struct vmod_priv *priv) {
     pthread_mutex_lock(&lock);
     p = public_declaration(g->site,g->host,g->scope);
     owner = reuse_scope_find(g->site,g->host,g->scope);
-    if (p && p->public_seed && reuse_scope_ready(owner) && !owner->fragment_cache_disabled) {
+    if (p && p->public_seed && reuse_scope_ready(owner)) {
         for (publication = p->guest_inputs[guest_input_bucket(g->key,manifest)]; publication; publication = publication->next)
             if (!strcmp(publication->key,g->key) && !strcmp(publication->manifest,manifest) &&
                 publication->deadline > VTIM_real() && publication->public_ticket) {
@@ -399,8 +428,17 @@ static int public_seed_hot(VRT_CTX, struct vmod_priv *priv) {
         priv->priv = NULL; priv->methods = NULL; delivery_fini(ctx,d);
         return 0; /* Keep the ordinary validated ESI path before any dispatch. */
     }
-    s->probe = s->plan->requested;
     g->public_seed_owner = d;
+    if (s->fragment_cache_disabled) {
+        /* A hot raw skeleton has no right to reuse any retained child body
+         * while OFF. Ask the existing signed producer for all rows once. */
+        for (const struct delivery_fragment_request *row = s->plan->requested; row; row = row->next) {
+            if (!public_seed_missing(s)) return -1;
+            ++s->index;
+        }
+        return public_seed_batch(ctx,d);
+    }
+    s->probe = s->plan->requested;
     return public_seed_queue(ctx,d,PS_PROBE_QUEUED);
 }
 
@@ -418,11 +456,20 @@ static int public_seed_batch(VRT_CTX, struct continuation *d) {
     const struct reuse_scope *owner;
     size_t length;
     char *route = NULL;
+    int current, configured;
     pthread_mutex_lock(&lock);
     owner = reuse_scope_find(d->site,d->host,s->scope);
-    if (owner && public_seed_current(d) && owner->fragment_route) route = strdup(owner->fragment_route);
+    current = public_seed_current(d);
+    configured = current && owner && owner->fragment_route && *owner->fragment_route;
+    if (configured) route = strdup(owner->fragment_route);
     pthread_mutex_unlock(&lock);
-    if (!route) return public_seed_restart_current(ctx,d);
+    if (!current) return public_seed_restart_current(ctx,d);
+    if (!route) {
+        d->failed = 1; /* vcl_synth may revisit this owner; never retry the allocation there. */
+        VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache public seed batch rejected: %s",
+            configured ? "route-allocation" : "route-unavailable");
+        return -1;
+    }
     length = strlen(route)+strlen(s->ticket)+strlen(s->missing)+80;
     s->operation = malloc(length);
     if (!s->operation) { free(route); return -1; }
@@ -460,17 +507,19 @@ VCL_INT vmod_public_seed_deliver(VRT_CTX, struct vmod_priv *priv) {
         if (strcmp(uri,s->operation) || !d->complete || http_GetStatus(ctx->http_resp) != 200 ||
             !delivery_fragment_envelope_parse_v1(d->body,d->length,d->request_id,s->operation,d->fragment_batch,&results)) return -1;
         s->rows = results->public_rendered; results->public_rendered = NULL;
-        /* Explicit failures retain the ordinary validated child path. They
-         * never become an empty success or a stored error object. */
+        /* Keep an already attempted provider's typed failure for this TOP.
+         * A later ESI child must not execute that same failed render again. */
         for (struct delivery_fragment_failure *f = results->public_failed; f; f = f->next)
             VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache public seed row rejected: status=%u code=%s",f->status,f->code);
+        s->failed = results->public_failed; results->public_failed = NULL;
         delivery_fragment_results_free(results);
         delivery_fragment_batch_free(d->fragment_batch); d->fragment_batch = NULL;
         d->phase = D_RETURN; /* The batch capture ended; fills are virtual bytes, never envelopes. */
         free(d->body); d->body = NULL; d->length = d->capacity = 0;
         s->cursor = s->rows;
         for (struct delivery_fragment *f = s->rows; f; f = f->next)
-            if (f->cache_ttl) f->cache_deadline = fmin(f->cache_deadline,d->prepare_response_time+(double)f->cache_ttl);
+            if (s->fragment_cache_disabled) f->cache_ttl = f->cache_deadline = 0;
+            else if (f->cache_ttl) f->cache_deadline = fmin(f->cache_deadline,d->prepare_response_time+(double)f->cache_ttl);
     } else {
         if (!s->cursor || strcmp(uri,s->cursor->url)) return -1;
         if (http_GetStatus(ctx->http_resp) != 200)
@@ -495,13 +544,19 @@ VCL_INT vmod_public_seed_deliver(VRT_CTX, struct vmod_priv *priv) {
 VCL_BOOL vmod_public_seed_hit(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING token) {
     const struct public_declaration *p;
     const struct public_fill_receipt *r;
+    const struct reuse_scope *owner;
     int valid = 1;
     if (!token) return 1;
     if (!site || !host) return 0;
     pthread_mutex_lock(&lock);
     p = public_declaration_for_url(site,host,ctx->http_req->hd[HTTP_HDR_URL].b);
+    owner = p ? reuse_scope_find(site,host,p->scope) : NULL;
     for (r = p ? p->public_fills : NULL; r; r = r->next) if (!strcmp(r->token,token)) break;
     valid = r && (r->state == 1 || (!r->state && r->revision == p->public_fill_revision));
+    /* A mixed parent produced while ON cannot freeze expanded private output
+     * after OFF. Only positive canonical pure-parent evidence permits reuse.
+     * This is a new lookup, not retirement of an already selected response. */
+    if (valid && owner && owner->fragment_cache_disabled && !r->pure_parent) valid = 0;
     pthread_mutex_unlock(&lock);
 #ifdef UC_NATIVE_PRIVATE_REUSE
     /* Expire only this revoked object, never all Vary siblings/the hash head.

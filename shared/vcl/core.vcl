@@ -99,6 +99,7 @@ sub scp_init {
         unset req.http.X-UltraCache-Public-Selection-Public-Source-Version;
         unset req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version;
         unset req.http.X-UltraCache-Public-Selection-Inline-Version;
+        unset req.http.X-UltraCache-Public-Selection-Inline-Cookie-Version;
         unset req.http.X-UltraCache-Public-Selection-Personal-Version;
         # These selectors also belong to the separately authenticated native
         # control protocol; ordinary/browser application requests cannot set them.
@@ -239,6 +240,13 @@ sub scp_pass {
     set req.http.X-SCP-Pass = "1";
 }
 sub scp_hit {
+    # Older guest objects without a seed receipt have no positive pure-parent
+    # proof. OFF cannot reuse their possibly expanded private/nonce output.
+    if (req.http.X-SCP-Profile == "ultracache" && obj.http.X-SCP-Guest-Key &&
+        !obj.http.X-SCP-Public-Fill &&
+        !cookie_handoff.fragment_caching(req.http.X-SCP-Site,req.http.host,req.url)) {
+        return (pass);
+    }
     if (!cookie_handoff.public_seed_hit(req.http.X-SCP-Site,req.http.host,obj.http.X-SCP-Public-Fill)) {
         set req.http.X-SCP-Public-Seed-State = cookie_handoff.public_seed_repair();
         if (req.http.X-SCP-Public-Seed-State == "1") { return (restart); }
@@ -258,6 +266,7 @@ sub scp_hit {
     if (req.http.X-SCP-Profile == "ultracache") { call scp_ultracache_hit; }
 }
 sub scp_backend_fetch {
+    unset bereq.http.X-UltraCache-Public-Selection-Inline-Cookie-Version;
     unset bereq.http.X-UltraCache-Private-Coverage-Proof;
     unset bereq.http.X-UltraCache-Private-Coverage-Result;
     unset bereq.http.X-UltraCache-Private-Coverage-Policy;

@@ -4,7 +4,8 @@ This UltraCache extension transfers already qualified public fragment output
 from an existing application execution into the ordinary native public GET
 objects. Basic has no application bootstrap, ESI or dependency on this protocol.
 It requires the matching application producer; an older application retains its
-existing behavior. Native ESI processing remains serial.
+existing behavior. Native ESI processing is serial unless the separately
+qualified optional parallel ESI mode is enabled for the site.
 
 ## Negotiation and wire
 
@@ -82,6 +83,29 @@ lifetime. `freshRemaining:0` plus `validUntil:0` is current-parent-only replay,
 with no durable object and no HIT claim. Errors and Set-Cookie output cannot be
 admitted as public successes. Existing source/closure qualification still owns
 nested public/private, nonce and form correctness.
+
+## Fragment retention OFF
+
+The effective storage switch controls admission and later reuse, independently
+of the authenticated rendering context. OFF still permits the current owner to
+consume its already-rendered signed rows. A cold composition uses those bytes
+without another child render. A hot pure public skeleton asks the existing
+producer for all rows in one batch, skipping cache probes, fills and body storage.
+Those rows have zero freshness/deadline and are delivered no-store only within
+that TOP request. An external fragment request receives its ordinary origin path.
+
+Retaining the raw skeleton requires positive canonical evidence that its expanded
+private closure is empty. The presence of public includes alone is insufficient:
+a mixed parent can already contain private or nonce output. Such parents lose
+shared freshness while OFF. New lookups also reject previously stored mixed
+parents and older guest objects lacking this proof after an ON-to-OFF change.
+
+The captured storage setting is part of the pre-commit authority check. A
+concurrent toggle cannot admit a batch under an outdated setting. Once an actual
+TOP owner has selected its immutable request-local rows, later storage retirement
+does not abort that response or authorize another lookup. Future requests use
+the current setting. Existing source, scope, declaration, input and issuer checks
+continue to own selection and admission.
 
 ## Invalidation and conflict handling
 

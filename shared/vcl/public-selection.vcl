@@ -51,6 +51,15 @@ sub scp_selection_negotiate {
         return (synth(400,"Invalid inline selection declaration"));
     }
     std.collect(req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version);
+    std.collect(req.http.X-UltraCache-Public-Selection-Inline-Cookie-Version);
+    if (req.http.X-UltraCache-Public-Selection-Inline-Cookie-Version &&
+        (req.http.X-UltraCache-Public-Selection-Inline-Cookie-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Inline-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Guest-Version != "1")) {
+        return (synth(400,"Invalid cookie inline selection declaration"));
+    }
     if (req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version &&
         (req.http.X-UltraCache-Public-Selection-Guest-Public-ESI-Version != "1" ||
          req.http.X-UltraCache-Public-Selection-Guest-Version != "1" ||
@@ -111,6 +120,7 @@ sub scp_selection_negotiate {
 
 sub scp_selection_capabilities {
     unset resp.http.X-UltraCache-VCL-Public-Selection-Enabled;
+    unset resp.http.X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version;
     if (req.http.X-SCP-Profile == "ultracache" && resp.status == 200 &&
         req.http.X-UltraCache-Operation == "capabilities") {
         if (req.http.X-SCP-Warm-Projection-Supported == "1") {
@@ -133,6 +143,9 @@ sub scp_selection_capabilities {
         }
         if (cookie_handoff.selection_inline(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Public-Selection-Inline-Version = "1";
+        }
+        if (cookie_handoff.selection_inline_cookie(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+            set resp.http.X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version = "1";
         }
         if (cookie_handoff.selection_guest_public_esi(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Guest-Public-ESI-Version = "1";
@@ -184,6 +197,13 @@ sub scp_selection_recv {
     if (req.http.X-SCP-Query ~ "(^|&)ultracache_esi=[^&]+(&|$)") {
         return;
     }
+    # The producer validates this one-use diagnostic token before responding.
+    # Its wire shape only routes the original request to that handler; it does
+    # not authenticate the token or grant permission to retain its response.
+    if (req.http.X-SCP-Query ~ "(^|&)ultracache_probe_compression=[0-9]{10}[.][a-f0-9]{32}[.][a-f0-9]{64}(&|$)") {
+        set req.http.X-SCP-Reason = "ultracache-compression-probe";
+        return (pass);
+    }
     # These dedicated UltraCache diagnostics publish their own public canary,
     # before the application's normal template/publication lifecycle. Keep the
     # actual native cache and invalidation path: only omit application selection.
@@ -194,6 +214,7 @@ sub scp_selection_recv {
     if (req.url ~ "(?i)^[^?]*/ultracache-varnishtest/[0-9a-f]{32}/?([?]|$)" ||
         req.http.X-SCP-Query ~ "(^|&)ultracache_varnish_canary=(?i:[0-9a-f]{32})(&|$)" ||
         req.url ~ "(?i)^[^?]*/ultracache/varnishtest/canary-[0-9a-f]{32}[.]html([?]|$)" ||
+        req.url ~ "(?i)^[^?]*/ultracache/varnishtest/static-canary-[0-9a-f]{32}[.]css([?]|$)" ||
         req.http.X-SCP-Query ~ "(^|&)ultracache_esi_probe(_fragment|_private|_private_fragment)?=[^&]+(&|$)") {
         return;
     }

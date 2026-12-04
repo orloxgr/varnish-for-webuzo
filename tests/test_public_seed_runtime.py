@@ -7,7 +7,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import select
 import shutil
+import socket
 import subprocess
 import unittest
 from urllib.parse import parse_qs, urlsplit
@@ -19,11 +22,16 @@ from test_public_selection_runtime import control
 from test_guest_publication import GUEST_POLICY
 from test_public_fragment_ttl import fields
 from test_cms_cookie_choices import cache
+from test_reuse_cookie_inputs import seal_recipe
+from test_cold_public_selection import Application
+from test_inline_selection import projection
 
 
 class SeedApplication(CompositionApplication):
-    def __init__(self, zero=False):
+    def __init__(self, zero=False, pure=False):
         super().__init__()
+        self.pure=pure
+        if pure:self.private=False  # The source itself has no private fragment work.
         self.zero=zero; self.batches=[]; self.normal=[]; self.plan=None
         self.on_cold = self.on_batch = None
 
@@ -62,8 +70,38 @@ class SeedApplication(CompositionApplication):
             self.normal.append(path)
             row=self.render(path)
             return base64.b64decode(row['bodyBase64']),fields(row['freshRemaining'])
-        raw,response=super().__call__(path,headers)
+        # A real public purge can retain the current resolver tuple. Its next
+        # request is a fresh parent-v1 capture, not another inline resolver.
+        # Model that existing wire contract rather than requiring inline on
+        # every legitimate source request.
+        if (headers.get('X-UltraCache-Delivery-Public-Source-Role') == 'parent-v1' and
+            not headers.get('X-UltraCache-Delivery-Inline-Selection-Version')):
+            self.wire.append(dict(headers))
+            raw,response=Application.__call__(self,path,headers)
+            value=json.loads(raw);source=value['selectedPublic']
+            source.pop('cookieUpdates');source.pop('renderedFragments')
+            source.update(publicSource=dict(version=1,role='parent-v1'),resolvedPublic=projection())
+            response=[(k,v) for k,v in response if k!='X-UltraCache-Delivery-Outcome']
+            response += [('X-UltraCache-Delivery-Public-Source-Version','1'),
+                         ('X-UltraCache-Delivery-Public-Source-Outcome','captured')]
+            if self.on_cold:
+                callback,self.on_cold=self.on_cold,None;callback()
+            return json.dumps(value),response
+        separate_guest = (headers.get('X-UltraCache-Delivery-Guest-Publication-Version') == '1' and
+                          not headers.get('X-UltraCache-Delivery-Inline-Selection-Version'))
+        render_headers=dict(headers)
+        if separate_guest:
+            # Reuse the mock's guest encoder; the observed request is still the
+            # separate personal phase and never claims inline negotiation.
+            render_headers['X-UltraCache-Delivery-Inline-Selection-Version']='1'
+        raw,response=super().__call__(path,render_headers)
+        self.wire[-1]=dict(headers)
         value=json.loads(raw);guest=value['inlineSelection']['guestComposition']
+        if self.pure:
+            # Explicit mock with no expanded private work. Existing wire fields,
+            # including the canonical empty private closure, positively prove it.
+            guest['resolvedOccurrences']=sum(row['occurrences'] for row in guest['publicIncludes'])
+            guest['guestInputs']=dict(version=1,privateOccurrences=0,recipe=seal_recipe(dict(inputs=dict(cookieNames=[],cookiePrefixes=[],phpMaxInputVars=1000),fragments=[])))
         self.plan=dict(schemaVersion=2,scope='public',sourceUrl=path,
                        context=dict(policy=guest['wordpressPolicyDigest'],bucket='html',cookies='0'*64,locale='en_US',language='en'),
                        fragments=sorted(guest['publicIncludes'],key=lambda item:item['url']))
@@ -74,6 +112,10 @@ class SeedApplication(CompositionApplication):
         if self.on_cold:
             callback,self.on_cold=self.on_cold,None
             callback()
+        if separate_guest:
+            value['guestComposition']=value.pop('inlineSelection')['guestComposition']
+            response=[(k,v) for k,v in response if k not in ('X-UltraCache-Delivery-Inline-Selection-Version','Set-Cookie','Set-Cookie2')]
+            response.append(('X-UltraCache-Delivery-Guest-Publication-Version','1'))
         return json.dumps(value),response
 
 def large_application(padding=0,count=12,explicit_scope=False):
@@ -132,7 +174,7 @@ class PublicSeedRuntime(unittest.TestCase):
                 log=subprocess.run(['varnishlog','-n',str(get.instance),'-d','-g','request'],capture_output=True,text=True)
                 Path(output,'public-seed-abort.log').write_text(log.stdout+log.stderr)
             raise
-        if response[0]!=200 or path=='/seed-parent':
+        if response[0]!=200 or path=='/seed-parent' or path.startswith('/seed-retention'):
             log=subprocess.run(['varnishlog','-n',str(get.instance),'-d','-g','request'],capture_output=True,text=True)
             if os.environ.get('OWNED_ASSESSMENT_OUTPUT'):
                 Path(os.environ['OWNED_ASSESSMENT_OUTPUT'],'public-seed-'+path.strip('/').replace('/','-')+'.log').write_text(log.stdout+log.stderr)
@@ -144,7 +186,7 @@ class PublicSeedRuntime(unittest.TestCase):
         with proxy('ultracache',app,management=True) as get:
             self.declare(get)
             first=self.response(get,'/seed-parent')
-            self.assertEqual(first[2],'<html>[fast-1][slow-1]</html>')
+            self.assertEqual(first[2],'<html>[fast-1][slow-1]</html>',dict(calls=len(app.calls),batches=len(app.batches),normal=app.normal,features=[{k:v for k,v in h.items()if k in ('X-UltraCache-VCL-Fragment-Public-Seed-Version','X-UltraCache-Delivery-Inline-Selection-Version')}for h in app.wire]))
             self.assertEqual((len(app.calls),app.batches,app.normal),(1,[],[]))
             second=self.response(get,'/seed-parent')
             self.assertEqual((cache(second[1]),second[2],cookies(second[1])),('HIT',first[2],[]))
@@ -177,31 +219,146 @@ class PublicSeedRuntime(unittest.TestCase):
             'obj.http.X-Cache-Object-Host == "example.test" && obj.http.X-Cache-Object-URL ~ ".*"'})
         self.assertEqual(response[0],200,response)
 
-    def test_fragment_cache_disabled_retains_negotiated_legacy_delivery_without_a_seed_plan(self):
-        from test_guest_projected_variant import ProjectedGuests
-        from test_projected_variant_lookup import NAMES,VARIANT_CHOICES
-        app=ProjectedGuests();cold_features=[];children=[]
-        def origin(path,headers):
-            if path==FAST:
-                children.append(path)
-                return 'current-child-'+str(len(children)),fields(0)
-            if headers.get('X-UltraCache-Delivery-Phase')=='public-select':
-                cold_features.append(headers.get('X-UltraCache-VCL-Fragment-Public-Seed-Version'))
-            return app(path,headers)
-        with proxy('ultracache',origin,management=True,policies=VARIANT_CHOICES) as get:
-            self.declare(get,names=','.join(NAMES),caching=False)
+    def test_fragment_cache_disabled_batches_current_rows_without_retaining_children(self):
+        app=SeedApplication(zero=True,pure=True)
+        with proxy('ultracache',app,management=True) as get:
+            self.declare(get,caching=False)
             first=self.response(get,'/seed-retention-disabled')
-            self.assertTrue(cold_features)
-            self.assertTrue(all(value is None for value in cold_features),
-                            'Capability does not grant a plan without a request-owned seed context')
-            calls=len(app.calls)
+            self.assertEqual(first[2],'<html>[fast-1][slow-1]</html>',dict(calls=len(app.calls),batches=len(app.batches),normal=app.normal,features=[{k:v for k,v in h.items()if k in ('X-UltraCache-VCL-Fragment-Public-Seed-Version','X-UltraCache-Delivery-Inline-Selection-Version')}for h in app.wire]))
+            self.assertEqual((len(app.calls),app.batches,app.normal),(1,[],[]))
             second=self.response(get,'/seed-retention-disabled')
-            self.assertEqual((second[2],len(app.calls)),(first[2],calls),'Ordinary parent retention remains enabled')
+            self.assertEqual((cache(second[1]),second[2]),('HIT','<html>[fast-2][slow-2]</html>'))
+            self.assertEqual((len(app.calls),len(app.batches),app.normal),(1,1,[]))
+            self.assertEqual(set(app.batches[0]),{FAST,SLOW})
+            third=self.response(get,'/seed-retention-disabled')
+            self.assertEqual(third[2],'<html>[fast-3][slow-3]</html>')
+            self.assertEqual((len(app.calls),len(app.batches),app.normal),(1,2,[]))
             direct=self.response(get,FAST)
             self.assertNotEqual(cache(direct[1]),'HIT')
-            repeated=self.response(get,FAST)
-            self.assertNotEqual(cache(repeated[1]),'HIT')
-            self.assertNotEqual(repeated[2],direct[2],'Disabled child retention executes current responses')
+            self.assertEqual(direct[2],'fast-4')
+
+    def test_fragment_cache_disabled_does_not_retain_mixed_expanded_private_output(self):
+        class Mixed(SeedApplication):
+            def __init__(self):super().__init__(zero=True)
+            def __call__(self,path,headers):
+                if path not in self.children and 'ultracache_fragment_delivery=' not in path and not headers.get('X-UltraCache-Delivery-Phase'):
+                    # The normal origin owner also has a complete current
+                    # document when an old mixed object is retired on OFF.
+                    self.calls.append((path,None,headers.get('Cookie')))
+                    fast=self.render(FAST);slow=self.render(SLOW)
+                    body='<html><b>private-nonce-'+str(len(self.calls))+'</b>['+base64.b64decode(fast['bodyBase64']).decode()+']['+base64.b64decode(slow['bodyBase64']).decode()+']</html>'
+                    return body,[('Content-Type','text/html'),('Cache-Control','private, no-store')]
+                raw,fields_out=super().__call__(path,headers)
+                if path not in self.children and 'ultracache_fragment_delivery=' not in path:
+                    value=json.loads(raw);guest=value['inlineSelection']['guestComposition']
+                    body=base64.b64decode(guest['publicParent']['bodyBase64'])
+                    body=body.replace(b'<html>',('<html><b>private-nonce-'+str(len(self.calls))+'</b>').encode())
+                    guest['publicParent'].update(bodyBase64=base64.b64encode(body).decode(),generation=hashlib.sha256(body).hexdigest())
+                    raw=json.dumps(value)
+                return raw,fields_out
+        app=Mixed()
+        with proxy('ultracache',app,management=True) as get:
+            self.declare(get,caching=True)
+            first=self.response(get,'/seed-retention-mixed')
+            self.assertEqual((first[0],first[2]),(200,'<html><b>private-nonce-1</b>[fast-1][slow-1]</html>'))
+            self.declare(get,caching=False)
+            second=self.response(get,'/seed-retention-mixed')
+            self.assertEqual((second[0],second[2]),(200,'<html><b>private-nonce-2</b>[fast-2][slow-2]</html>'))
+            self.assertNotEqual(cache(second[1]),'HIT')
+            third=self.response(get,'/seed-retention-mixed')
+            self.assertEqual((third[0],third[2]),(200,'<html><b>private-nonce-3</b>[fast-3][slow-3]</html>'))
+            self.assertNotEqual(cache(third[1]),'HIT')
+            self.assertEqual((len(app.calls),app.batches,app.normal),(3,[],[]))
+
+    def test_storage_toggle_during_off_batch_rejects_the_old_request_rows(self):
+        app=SeedApplication(zero=True,pure=True)
+        with proxy('ultracache',app,management=True) as get:
+            self.declare(get,caching=False)
+            self.response(get,'/seed-retention-toggle')
+            app.on_batch=lambda:self.declare(get,caching=True)
+            result=self.response(get,'/seed-retention-toggle')
+            self.assertEqual(result[2],'<html>[fast-3][slow-3]</html>')
+            self.assertNotIn('fast-2',result[2]);self.assertNotIn('slow-2',result[2])
+            self.assertEqual((len(app.calls),len(app.batches),app.normal),(2,1,[]))
+
+    def test_post_commit_purge_completes_owned_rows_without_aborting_parent(self):
+        self.post_commit_storage_retirement('purge')
+
+    def test_post_commit_storage_toggle_completes_owned_rows_without_aborting_parent(self):
+        self.post_commit_storage_retirement('toggle')
+
+    def post_commit_storage_retirement(self,kind):
+        class RetiredRows(SeedApplication):
+            def __init__(self):
+                super().__init__(zero=True,pure=True);self.decline_fast=False
+            def __call__(self,path,headers):
+                raw,fields_out=super().__call__(path,headers)
+                if 'ultracache_fragment_delivery=' in path and self.decline_fast:
+                    self.decline_fast=False;value=json.loads(raw)
+                    value['renderedPublicFragments']=[row for row in value['renderedPublicFragments'] if row['url']!=FAST]
+                    value['failedPublicFragments']=[dict(url=FAST,occurrences=1,status=409,code='state-conflict')]
+                    raw=json.dumps(value)
+                return raw,fields_out
+        app=RetiredRows();retired=[]
+        # Observe the actual selected child's synth boundary. The former origin
+        # callback depended on retrying its already failed provider, which must
+        # no longer happen. The barrier changes no product owner or grant; the
+        # main test actor still performs the real authenticated native control.
+        with socket.socket() as barrier:
+            barrier.bind(('127.0.0.1',0));barrier.listen(1)
+            address='127.0.0.1:'+str(barrier.getsockname()[1])
+            def observation(source):
+                self.assertEqual(source.count('import std;'),1)
+                source=source.replace('import std;','import std;\nimport vtc;')
+                needle='sub vcl_synth {'
+                self.assertEqual(source.count(needle),4)
+                hook=('\n    if (req.esi_level > 0 && req.url == '+json.dumps(FAST)+
+                      ' && req_top.http.X-Owned-Post-Commit == "1") {\n'
+                      '        vtc.barrier_sync('+json.dumps(address)+',0s);\n    }\n')
+                return source.replace(needle,needle+hook,1)
+            with proxy('ultracache',app,management=True,transform=observation) as get:
+                self.post_commit_storage_retirement_at_gate(kind,app,retired,get,barrier)
+
+    def post_commit_storage_retirement_at_gate(self,kind,app,retired,get,barrier):
+        self.declare(get,caching=False)
+        path='/seed-retention-post-commit-'+kind
+        first=self.response(get,path)
+        self.assertEqual((first[0],first[2]),(200,'<html>[fast-1][slow-1]</html>'))
+        def retire():
+            if kind=='purge':self.ban_host(get)
+            else:self.declare(get,caching=True)
+            retired.append(kind)
+        app.decline_fast=True
+        with ThreadPoolExecutor(max_workers=1) as owner:
+            request=owner.submit(get,path,extra={'X-Owned-Post-Commit':'1'})
+            connection=None
+            try:
+                while not request.done():
+                    if select.select([barrier],[],[],.01)[0]:
+                        connection,peer=barrier.accept();self.assertEqual(peer[0],'127.0.0.1');break
+                if connection is None:
+                    request.result();self.fail('Actual child did not reach the post-commit barrier')
+                retire()
+            finally:
+                if connection is not None:connection.close() # vtc barrier releases only on actual EOF.
+            result=request.result()
+        # The exact failed row stays failed. The successful sibling was
+        # already selected by this TOP before the actual storage change.
+        component=('<span role=alert data-ultracache-fragment-http-error=409 '
+                   'data-ultracache-fragment-error-code=state-conflict>'
+                   'Page component unavailable (HTTP 409).</span>')
+        self.assertEqual((result[0],result[2]),(200,'<html>['+component+'][slow-2]</html>'))
+        self.assertEqual(retired,[kind]);self.assertEqual(app.normal,[])
+        following=self.response(get,path)
+        self.assertEqual((following[0],following[2]),(200,'<html>[fast-3][slow-3]</html>'))
+        self.assertEqual(app.children,{FAST:3,SLOW:3})
+        self.assertEqual(len(app.calls),2 if kind=='purge' else 1)
+        output=os.environ.get('OWNED_ASSESSMENT_OUTPUT')
+        if output:
+            Path(output,'post-commit-'+kind+'.private.json').write_text(json.dumps(dict(
+                cold=dict(status=first[0],body=first[2]),selectedParent=dict(status=result[0],body=result[2]),
+                nextParent=dict(status=following[0],body=following[2]),retirement=retired,
+                sourceCalls=len(app.calls),batches=len(app.batches),ordinaryChildren=app.normal),indent=2))
 
     def test_negotiated_bit19_keeps_cold_and_hot_batch_under_existing_header_budget(self):
         from test_backend_mutation_header_budget import FEATURE_HEADERS
@@ -236,11 +393,19 @@ class PublicSeedRuntime(unittest.TestCase):
         with proxy('ultracache',app,management=True) as get:
             self.declare(get)
             app.on_cold=lambda:self.ban_host(get)
-            result=self.response(get,'/seed-cold-race')
+            result=get('/seed-cold-race')
+            if result[0] != 200:
+                trace=subprocess.run(['varnishlog','-n',str(get.instance),'-d','-g','raw',
+                    '-i','VCL_Error,VCL_Log,FetchError,Error,ReqURL,BereqURL'],capture_output=True,text=True)
+                self.fail(str(dict(response=result,requests=[{k:h.get(k) for k in ('X-UltraCache-Delivery-Phase','X-UltraCache-Delivery-Public-Source-Role','X-UltraCache-Delivery-Inline-Selection-Version')} for h in app.wire]))+trace.stdout+trace.stderr)
             self.assertEqual(result[2],'<html>[fast-2][slow-2]</html>')
-            self.assertEqual((len(app.calls),app.normal),(2,[]))
+            self.assertEqual((len(app.calls),app.normal),(3,[]))
+            self.assertEqual([h.get('X-UltraCache-Delivery-Public-Source-Role') for h in app.wire],
+                             ['resolver-v1','parent-v1',None])
+            self.assertEqual([h.get('X-UltraCache-Delivery-Inline-Selection-Version') for h in app.wire],
+                             ['1',None,None])
             following=self.response(get,'/seed-cold-race')
-            self.assertEqual((following[2],len(app.calls)),(result[2],2))
+            self.assertEqual((following[2],len(app.calls)),(result[2],3))
 
     def test_real_native_purge_fences_an_application_raw_fallback_before_serial_esi(self):
         self.purged_application_fallback('raw')

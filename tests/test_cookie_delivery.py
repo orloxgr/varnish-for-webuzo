@@ -72,8 +72,9 @@ def proxy(profile, respond, transform=None, configuration=None,policies=None,sit
     thread.start()
     daemon = None
     try:
-        with tempfile.TemporaryDirectory(prefix='wvw-cookie-http-') as folder:
+        with tempfile.TemporaryDirectory(prefix='wvw-cookie-http-',dir='/var/lib') as folder:
             root = Path(folder)
+            root.chmod(0o755)
             selected=dict(configuration or {})
             if policies is not None:selected['cookie_policies']=policies
             source = program(profile, config=selected,site_settings=site_settings,other_profile=other_profile).replace('${s1_port}', str(origin.server_port))
@@ -94,7 +95,7 @@ def proxy(profile, respond, transform=None, configuration=None,policies=None,sit
                 admin_args=['-T','127.0.0.1:'+str(admin_port),'-S',str(secret)]
             with (root / 'daemon.log').open('w+') as log:
                 daemon = subprocess.Popen([
-                    'varnishd', '-F', '-j', 'none', '-n', str(root / 'instance'),
+                    'varnishd', '-F', '-n', str(root / 'instance'),
                     '-f', str(root / 'policy.vcl'), '-a', '127.0.0.1:' + str(port),
                     *admin_args, '-s', 'malloc,16m',
                     '-p', 'feature=+esi_ignore_other_elements',

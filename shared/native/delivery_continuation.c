@@ -154,9 +154,12 @@ struct delivery_reuse_plan;
 struct reuse_scope;
 enum public_seed_phase { PS_IDLE, PS_PROBE_QUEUED, PS_PROBE, PS_FILL_QUEUED, PS_FILL,
     PS_BATCH_QUEUED, PS_BATCH, PS_RETURN, PS_DONE };
+enum inline_selection_version { INLINE_NONE = 0, INLINE_ABSENT_COOKIE = 1, INLINE_ORIGINAL_COOKIE = 2 };
 struct public_seed_context {
     unsigned fill_repaired;
-    unsigned guest_disabled, guest_requested, inline_allowed;
+    unsigned fragment_cache_disabled;
+    unsigned guest_disabled, guest_requested;
+    enum inline_selection_version inline_allowed;
     enum public_seed_phase phase;
     enum delivery_phase return_phase;
     unsigned expected_restart, return_restart, hot, parsed, committed;
@@ -166,6 +169,7 @@ struct public_seed_context {
     struct delivery_fragment_batch *plan;
     struct delivery_fragment_request *probe;
     struct delivery_fragment *rows, *cursor;
+    struct delivery_fragment_failure *failed;
     size_t index;
 };
 static void delivery_reuse_release(VRT_CTX, struct delivery_reuse_plan *);
@@ -183,7 +187,9 @@ struct continuation {
     enum public_source_stage source_next;
     unsigned source_declined;
     unsigned source_projected, source_resolved_response, source_reselected, source_unstable;
-    unsigned inline_requested, inline_reply, inline_ephemeral;
+    enum inline_selection_version inline_requested;
+    unsigned inline_reply, inline_ephemeral;
+    uint64_t inline_declaration_identity;
     unsigned personal_available, personal_requested, personal_reply;
     char *source_url, *source_cookie, *source_manifest;
     char *resolver_cookie, *projection_header;
@@ -251,7 +257,10 @@ static int public_seed_start(VRT_CTX, struct continuation *);
 static int public_seed_recv(VRT_CTX, struct continuation *);
 static int public_seed_hot(VRT_CTX, struct vmod_priv *);
 static int public_seed_current(const struct continuation *);
+static int public_seed_missing(struct public_seed_context *);
+static int public_seed_batch(VRT_CTX, struct continuation *);
 static const struct delivery_fragment *public_seed_named(const struct continuation *, const char *);
+static const struct delivery_fragment_failure *public_seed_failed_named(const struct continuation *, const char *);
 static int public_seed_source(VRT_CTX, struct continuation *, const struct delivery_fragment *);
 static int public_seed_commit(struct continuation *);
 static int public_seed_restart_current(VRT_CTX, struct continuation *);
@@ -262,6 +271,19 @@ static int delivery_snapshot_headers(VRT_CTX, struct continuation *);
 static int public_selection_parse(VRT_CTX, struct continuation *);
 static int public_selection_accept(VRT_CTX, struct continuation *);
 static int inline_selection_parse(VRT_CTX, struct continuation *);
+/* Version 2 is an additive accepted declaration, never an inferred browser
+ * capability. Version 1 keeps its exact absent-Cookie contract. */
+static enum inline_selection_version inline_selection_operation(VRT_CTX,
+    const struct continuation *d, const struct guest_request *g, unsigned available, unsigned cookie_available) {
+    if (!available || !g || g->disabled || g->warm_requested ||
+        http_CountHdr(ctx->http_req,H_Authorization)) return INLINE_NONE;
+    if (!d->cookie) return g->eligible ? INLINE_ABSENT_COOKIE : INLINE_NONE;
+    /* Cookie-bearing inputs are deliberately not absent-cookie eligible.
+     * Only the existing declared Shared/Variant projected candidate may ask
+     * for v2; its reply still needs the actual provider/issuer input proof. */
+    return cookie_available && g->shared_candidate && g->projected_fill
+        ? INLINE_ORIGINAL_COOKIE : INLINE_NONE;
+}
 static int warm_parent_select(VRT_CTX, struct continuation *);
 static int public_selection_vcl_event(enum vcl_event_e);
 static void reuse_registry_free(void);
@@ -810,6 +832,9 @@ VCL_INT vmod_delivery_recv(VRT_CTX, struct vmod_priv *priv) {
         if (f && !f->cache_ttl && d->phase == D_DELIVERED) return 2;
         if (d->phase != D_DELIVERED) return -1;
         url = ctx->http_req->hd[HTTP_HDR_URL].b;
+        /* This signed batch already attempted the provider. Keep its exact
+         * typed failure in this request, rather than retrying the same child. */
+        if (public_seed_failed_named(d,url)) return 2;
         for (f = d->fragments; f; f = f->next) if (!strcmp(f->url,url)) {
             int caching;
             pthread_mutex_lock(&lock); caching = fragment_cache_allowed_locked(d->site,d->host,url); pthread_mutex_unlock(&lock);
@@ -1110,7 +1135,8 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
             if (d->personal_requested) delivery_backend_version(ctx,h_personal_version,compact,&features);
             else http_Unset(ctx->http_bereq,h_personal_version);
             if (d->inline_requested && d->source_stage == SOURCE_RESOLVER && d->phase == D_PREPARE)
-                http_ForceHeader(ctx->http_bereq,h_inline_version,"1");
+                http_ForceHeader(ctx->http_bereq,h_inline_version,
+                    d->inline_requested == INLINE_ORIGINAL_COOKIE ? "2" : "1");
             else http_Unset(ctx->http_bereq,h_inline_version);
             if (d->source_projected && d->phase == D_PREPARE) {
                 delivery_backend_version(ctx,HDR("X-UltraCache-Delivery-Public-Source-Projection-Version"),compact,&features);
@@ -1153,7 +1179,14 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                     http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Guest-Publication-Canonical-URL"));
                 }
             }
-            if ((d->source_stage == SOURCE_CAPTURE ||
+            if (d->inline_requested == INLINE_ORIGINAL_COOKIE &&
+                d->source_stage == SOURCE_RESOLVER && d->phase == D_PREPARE) {
+                /* The same original WordPress render owns its real Cookie and
+                 * issuer response. A projected/previous resolver tuple is not
+                 * the visitor input of this negotiated operation. */
+                if (d->cookie) http_ForceHeader(ctx->http_bereq,H_Cookie,d->cookie);
+                else http_Unset(ctx->http_bereq,H_Cookie);
+            } else if ((d->source_stage == SOURCE_CAPTURE ||
                     (d->guest_requested && !d->personal_requested && d->source_projected && d->source_stage == SOURCE_PERSONAL)) &&
                     d->source_cookie && *d->source_cookie)
                 http_ForceHeader(ctx->http_bereq,H_Cookie,d->source_cookie);
@@ -1281,6 +1314,8 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
             (!content_type[sizeof(selection_content_type)-1] || content_type[sizeof(selection_content_type)-1] == ';') :
             http_GetStatus(ctx->http_beresp) >= 200 && http_GetStatus(ctx->http_beresp) <= 599;
         if (valid && !declared && source_operation && !inline_operation) valid = 0;
+        if (inline_operation && d->inline_requested == INLINE_ORIGINAL_COOKIE &&
+            declared && !d->inline_reply) valid = 0;
         if (valid && !declared) {
             /* Keep status, MIME, repeated owner cookies and the actual body
              * on this private PASS. No body copy, JSON parse or second fetch. */
@@ -1329,7 +1364,8 @@ VCL_BOOL vmod_delivery_capture(VRT_CTX, struct vmod_priv *priv) {
     }
     d->guest_reply = http_CountHdr(ctx->http_beresp,h_guest_version) != 0;
     if (d->inline_reply) valid = valid && inline_operation && !declined &&
-        delivery_header_equals(ctx->http_beresp,h_inline_version,"1") && !d->guest_reply &&
+        delivery_header_equals(ctx->http_beresp,h_inline_version,
+            d->inline_requested == INLINE_ORIGINAL_COOKIE ? "2" : "1") && !d->guest_reply &&
         !http_CountHdr(ctx->http_beresp,HDR("X-UltraCache-Delivery-Public-Source-Outcome"));
     if (d->personal_requested || d->personal_reply) valid = valid && d->personal_requested &&
         d->personal_reply && !source_operation && !d->inline_reply && !d->guest_reply &&
@@ -1719,7 +1755,33 @@ VCL_BOOL vmod_delivery_synth(VRT_CTX, struct vmod_priv *priv) {
     }
     if (!d || ctx->req->esi_level == 0 || d->phase != D_DELIVERED) return 0;
     url = ctx->http_req->hd[HTTP_HDR_URL].b;
+    const struct delivery_fragment_failure *failure = public_seed_failed_named(d,url);
+    if (failure) {
+        /* Status and code came from the authenticated batch's strict codec.
+         * Never include arbitrary error text, source HTML or provider cookies. */
+        const char *component = WS_Printf(ctx->ws,
+            "<span role=alert data-ultracache-fragment-http-error=%u "
+            "data-ultracache-fragment-error-code=%s>"
+            "Page component unavailable (HTTP %u).</span>",
+            failure->status,failure->code,failure->status);
+        if (!component) { VRT_fail(ctx,"Public fragment failure workspace unavailable"); return 1; }
+        http_PutResponse(ctx->http_resp,"HTTP/1.1",(uint16_t)failure->status,
+            http_Status2Reason(failure->status,NULL));
+        http_ForceHeader(ctx->http_resp,H_Cache_Control,"private, no-store");
+        http_ForceHeader(ctx->http_resp,h_surrogate_control,"no-store");
+        http_ForceHeader(ctx->http_resp,H_Content_Type,"text/html; charset=UTF-8");
+        http_ForceHeader(ctx->http_resp,HDR("X-UltraCache-ESI-Error-Contained"),"1");
+        http_ForceHeader(ctx->http_resp,HDR("X-Cache"),"PASS");
+        INIT_OBJ(&body,VRT_BLOB_MAGIC); body.blob = component; body.len = strlen(component);
+        VRT_l_resp_body(ctx,LBODY_SET_BLOB,NULL,&body);
+        VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache retained public fragment failure: status=%u code=%s",
+            failure->status,failure->code);
+        return 1;
+    }
     f = public_seed_named(d,url);
+    /* D_DELIVERED already selected these immutable bytes for this TOP owner.
+     * Later storage retirement cannot abort that response or authorize another
+     * lookup. Rows below remain request-local and are always sent no-store. */
     if (!f) for (f = d->fragments; f; f = f->next) if (!strcmp(url,f->url)) break;
     if (!f) return 0;
     http_ForceHeader(ctx->http_resp,H_Cache_Control,"private, no-store");

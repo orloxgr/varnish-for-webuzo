@@ -5,6 +5,21 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## Unreleased
+
+- Synchronize the shared native/VCL protocol with Hestia main `f7375bf`.
+- Negotiate original-Cookie inline selection without another application render
+  when the optional guest proof differs or is unavailable.
+- Separate fragment rendering from retention: OFF consumes current authenticated
+  rows without storing children, and does not retain expanded private output.
+- Preserve already selected request-local rows through later storage retirement.
+- Keep signed failed public fragment rows within their original request, avoiding
+  a second execution of the same failed provider. Keep genuine purge reselection.
+- Route exact compression diagnostics to their application validator and preserve
+  ordinary cache behavior for static diagnostic canaries.
+- Add root maintenance for the optional parallel ESI build and its two native
+  compatibility scenarios, with matching installed engine/SDK and saved choices.
+
 ## 0.13.40 — 2026-12-02
 
 - Reuse request-owned normalization and immutable header bytes during large

@@ -34,7 +34,7 @@ def rules(currency='variant',language='variant'):
 def control(get,operation='capabilities',*,enabled=None,names=None,path=None,token=True,extra=None,scope='/',wordpress_policy=WP_POLICY):
     headers=dict(get.request_headers)
     headers.update({'X-UltraCache-Contract':'2','X-UltraCache-Operation':operation,
-        'X-UltraCache-Token':('b'*64 if 'X-WV-Gateway' in headers else 'A'*32) if token else 'invalid'})
+        'X-UltraCache-Token':'b'*64 if token else 'invalid'})
     if enabled is not None:
         headers.update({'X-UltraCache-Public-Selection-Version':'1',
             'X-UltraCache-Public-Selection-Enabled':'1' if enabled else '0',
@@ -169,6 +169,84 @@ class PublicSelectionRuntime(unittest.TestCase):
                         self.assertEqual((status,dict(fields)['X-Cache']),(200,expected))
                         self.assertIn(currency,body)
                         self.assertEqual(resolver.calls[-1][1],'public-select')
+
+    def test_compression_diagnostic_shape_passes_original_request_without_cache_permission(self):
+        token = '1796300000.' + 'a'*32 + '.' + 'b'*64
+        paths = ('/?ultracache_probe_compression='+token,
+                 '/el/page/?lang=el&ultracache_probe_compression='+token+'&view=full')
+        calls = []
+        def origin(path, headers):
+            calls.append((path, dict(headers)))
+            # Native routing does not validate the token. This declared mock
+            # response is not evidence of WordPress HMAC/replay acceptance.
+            return 'diagnostic-original', [('Cache-Control', 'public, max-age=120'),
+                ('Set-Cookie', 'owner=actual; Path=/; HttpOnly')]
+        declared = rules()
+        declared['rules'].append(dict(id='custom:tracking', match=dict(kind='exact', value='tracking'),
+                                      description='Declared Shared diagnostic input', action='shared'))
+        with proxy('ultracache', origin, policies=declared) as get:
+            self.declare(get)
+            for path in paths:
+                for _ in range(2):
+                    status, fields, body = get(path, 'tracking=preserved')
+                    self.assertEqual((status, body), (200, 'diagnostic-original'))
+                    self.assertEqual(dict(fields)['X-Cache'], 'PASS')
+                    self.assertEqual(dict(fields)['X-Webuzo-Varnish-Reason'], 'ultracache-compression-probe')
+                    self.assertEqual(cookies(fields), ['owner=actual; Path=/; HttpOnly'])
+                    self.assertEqual(calls[-1][0], path)
+                    self.assertEqual(calls[-1][1].get('Cookie'), 'tracking=preserved')
+                    self.assertNotIn('X-UltraCache-Delivery-Phase', calls[-1][1])
+            self.assertEqual(len(calls), 4)
+
+    def test_compression_diagnostic_lookalikes_keep_application_selection(self):
+        token = '1796300000.' + 'a'*32 + '.' + 'b'*64
+        paths = ('/?other_ultracache_probe_compression='+token,
+                 '/?ultracache_probe_compression='+token+'extra',
+                 '/?ultracache_probe_compression='+token[:-1],
+                 '/?next=ultracache_probe_compression='+token,
+                 '/?ultracache_probe_compression=invalid')
+        resolver = Resolver()
+        with proxy('ultracache', resolver, policies=rules()) as get:
+            self.declare(get)
+            for path in paths:
+                self.assertIn('USD10', get(path)[2])
+                self.assertEqual(resolver.calls[-1][1], 'public-select')
+
+    def test_static_diagnostic_canary_keeps_native_cache_and_origin_privacy(self):
+        path = '/wp-content/uploads/ultracache/varnishtest/static-canary-'+'ab'*16+'.css'
+        calls = []
+        def origin(url, headers):
+            calls.append((url, dict(headers)))
+            if url.endswith('?private=1'):
+                return 'private-style', [('Content-Type', 'text/css'),
+                    ('Cache-Control', 'private, no-store'), ('Set-Cookie', 'owner=actual; Path=/')]
+            return 'public-style', [('Content-Type', 'text/css'), ('Cache-Control', 'public, max-age=120')]
+        with proxy('ultracache', origin, policies=rules()) as get:
+            self.declare(get)
+            for expected in ('MISS', 'HIT'):
+                status, fields, body = get(path)
+                self.assertEqual((status, dict(fields)['X-Cache'], body), (200, expected, 'public-style'))
+            self.assertEqual(len(calls), 1)
+            for _ in range(2):
+                status, fields, body = get(path+'?private=1')
+                self.assertEqual((status, body), (200, 'private-style'))
+                self.assertNotEqual(dict(fields)['X-Cache'], 'HIT')
+                self.assertEqual(cookies(fields), ['owner=actual; Path=/'])
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(all('X-UltraCache-Delivery-Phase' not in headers for _, headers in calls))
+
+    def test_static_diagnostic_canary_lookalikes_keep_application_selection(self):
+        directory = '/wp-content/uploads/ultracache/varnishtest/'
+        stem = 'static-canary-'+'ab'*16
+        paths = (directory+stem+'.css/child', directory+stem+'.css.extra',
+                 directory+'not-'+stem+'.css', directory+'static-canary-invalid.css',
+                 '/ordinary/?next='+directory+stem+'.css')
+        resolver = Resolver()
+        with proxy('ultracache', resolver, policies=rules()) as get:
+            self.declare(get)
+            for path in paths:
+                self.assertIn('USD10', get(path)[2])
+                self.assertEqual(resolver.calls[-1][1], 'public-select')
 
     def test_diagnostic_canary_lookalikes_and_forged_headers_keep_application_selection(self):
         resolver=Resolver();identifier='ab'*16

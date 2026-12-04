@@ -9,6 +9,12 @@ sub scp_fragment_recv {
     unset req.http.X-SCP-Fragment-State;
     if (req.url ~ "[?]([^&]+&)*ultracache_esi=") {
         if (!cookie_handoff.fragment_caching(req.http.X-SCP-Site,req.http.host,req.url)) {
+            # OFF forbids storage/reuse, not this TOP owner's already-rendered
+            # bytes. The native continuation alone authenticates this child;
+            # ordinary external fragment requests still pass to their owner.
+            if (req.esi_level > 0 && cookie_handoff.delivery_recv() == 2) {
+                return (synth(200,"OK"));
+            }
             set req.http.X-SCP-Reason = "fragment-caching-disabled";
             return (pass);
         }

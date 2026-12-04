@@ -173,6 +173,11 @@ $Restrict vcl_synth
 
 Negotiated original-input inline completion on the same selection owner.
 
+$Function BOOL selection_inline_cookie(STRING site, STRING host, STRING scope)
+$Restrict vcl_synth
+
+Accepted additive original-Cookie inline completion on the same selection owner.
+
 $Function BOOL selection_guest_public_esi(STRING site, STRING host, STRING scope)
 $Restrict vcl_synth
 
@@ -517,7 +522,7 @@ $Restrict vcl_recv vcl_synth
 Read an existing supported batch route; does not grant authority or enable a scope.
 
 $Function BOOL fragment_caching(STRING site, STRING host, STRING url)
-$Restrict vcl_recv vcl_synth
+$Restrict vcl_recv vcl_hit vcl_synth
 
 Read effective negotiated fragment storage control for an actual scoped URI.
 Unregistered legacy scopes retain their existing enabled behavior.

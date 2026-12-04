@@ -158,6 +158,20 @@ The panel exposes cache allocation, native usage/hit/miss/pass counters,
 per-profile and per-site VCL additions, and connection information. VCL changes
 are checked before activation; a rejected candidate leaves the working policy active.
 
+### Optional parallel ESI
+
+UltraCache can assemble independent ESI siblings in parallel when the installed
+native engine and this site's pipeline have passed the two compatibility
+scenarios. Serial ESI remains available without the optional module. Basic does
+not require ESI.
+
+After installing this addon, run the root maintenance command described in
+[parallel ESI setup](docs/PARALLEL-ESI-SETUP.md). It builds against the installed
+SDK, verifies pinned sources and qualifies the actual Webuzo policy. Then enable
+**Parallel ESI** for the intended UltraCache site and click **Save & Apply**.
+Existing site choices are preserved. New native or policy code requires matching
+qualification; an old witness cannot enable an unqualified pipeline.
+
 ### Purge access and the optional WordPress connector
 
 **Show connection information** provides the local HTTP endpoint (initially
