@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Dormant expanded COPY binding and identity VDP prototype. No VCC entry,
+ * Owned expanded COPY binding and identity VDP. No new VCC entry,
  * application wire, JavaScript semantics or shared expanded object storage.
  */
 #ifdef UC_NATIVE_PUBLIC_PROBE

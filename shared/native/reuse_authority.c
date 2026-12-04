@@ -433,7 +433,8 @@ static void reuse_json_field(struct vsb *json, const char *name, const char *val
 static int reuse_control_reply(struct task *task, int status, const char *reason,
     const struct reuse_scope *scope, const struct reuse_tag *tag, const struct reuse_transaction *transaction,
     const struct mutation_execution *context_owner,
-    const struct continuation *delivery, const char *observation) {
+    const struct continuation *delivery, const char *observation,
+    int source_only, const struct delivery_source_frame *source_frame) {
     struct vsb *json = VSB_new_auto();
     char *body = NULL;
     if (!json) return 503;
@@ -445,15 +446,19 @@ static int reuse_control_reply(struct task *task, int status, const char *reason
         int parent_bound = delivery && *delivery->reuse_publication && *delivery->reuse_representation;
         reuse_json_field(json,"requestId",context_owner->request_id);
         reuse_json_field(json,"challenge",context_owner->challenge);
-        reuse_json_field(json,"recipeDigest",context_owner->recipe);
         if (delivery) reuse_json_field(json,"deliveryRequestId",delivery->request_id);
-        reuse_json_field(json,"contextState",parent_bound ? "parent-bound" : "unqualified");
-        reuse_json_field(json,"parentIdentitySource",parent_bound ? "native-selected-parent" : "none");
-        if (parent_bound) {
-            reuse_json_field(json,"publicationDigest",delivery->reuse_publication);
-            reuse_json_field(json,"representation",delivery->reuse_representation);
+        if (source_only) {
+            if (delivery) reuse_json_field(json,"originalUrl",delivery->url);
+        } else {
+            reuse_json_field(json,"recipeDigest",context_owner->recipe);
+            reuse_json_field(json,"contextState",parent_bound ? "parent-bound" : "unqualified");
+            reuse_json_field(json,"parentIdentitySource",parent_bound ? "native-selected-parent" : "none");
+            if (parent_bound) {
+                reuse_json_field(json,"publicationDigest",delivery->reuse_publication);
+                reuse_json_field(json,"representation",delivery->reuse_representation);
+            }
+            VSB_cat(json,",\"provisional\":true,\"cachedFragments\":[]");
         }
-        VSB_cat(json,",\"provisional\":true,\"cachedFragments\":[]");
     }
     if (scope) {
         reuse_json_field(json,"siteId",scope->site); reuse_json_field(json,"canonicalHost",scope->host);
@@ -481,6 +486,9 @@ static int reuse_control_reply(struct task *task, int status, const char *reason
         VSB_printf(json,",\"active\":%s",transaction->active ? "true" : "false");
         if (!transaction->active) reuse_json_field(json,"committedRevision",transaction->completed_revision);
     }
+    if (status == 200 && source_frame && !source_frame_json(json,source_frame)) {
+        VSB_destroy(&json); return 503;
+    }
     VSB_putc(json,'}');
     if (!VSB_finish(json)) {
         body = malloc((size_t)VSB_len(json)+1);
@@ -503,10 +511,11 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
     struct reuse_transaction *transaction = NULL;
     struct mutation_execution *context_owner = NULL;
     struct continuation *delivery = NULL;
+    struct delivery_source_frame *source_frame = NULL;
     const char *operation, *application_scope, *id, *epoch, *incarnation, *expected_scope, *expected;
     const char *observation;
     const char *reason = "invalid-control";
-    int status = 400;
+    int status = 400, source_only = 0;
     if (!task) return 503;
     free(task->control_body); task->control_body = NULL; task->control_length = 0;
     operation = reuse_single(ctx->http_req,HDR("X-UltraCache-Operation"));
@@ -517,6 +526,7 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
     expected_scope = reuse_single(ctx->http_req,HDR("X-UltraCache-Private-Scope-Revision"));
     expected = reuse_single(ctx->http_req,HDR("X-UltraCache-Private-Expected-Revision"));
     observation = reuse_single(ctx->http_req,HDR("X-UltraCache-Private-Observation"));
+    source_only = operation && !strcmp(operation,"delivery-source-context");
     pthread_mutex_lock(&lock);
 #ifndef UC_NATIVE_PRIVATE_REUSE
     status = 501; reason = "reuse-not-enabled"; goto reply;
@@ -544,15 +554,26 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
     if (observation && strcmp(observation,"identity")) {
         status = 400; reason = "invalid-observation"; goto reply;
     }
-    if (!strcmp(operation,"delivery-reuse-context")) {
+    if (source_only || !strcmp(operation,"delivery-reuse-context")) {
         const char *request_id = reuse_single(ctx->http_req,HDR("X-UltraCache-Private-Request-Id"));
         const char *challenge = reuse_single(ctx->http_req,HDR("X-UltraCache-Private-Challenge"));
         const char *recipe = reuse_single(ctx->http_req,HDR("X-UltraCache-Delivery-Reuse-Recipe"));
         const char *delivery_id = reuse_single(ctx->http_req,h_request);
         const char *original_url = reuse_single(ctx->http_req,h_original);
+        int frame_requested = http_CountHdr(ctx->http_req,HDR("X-UltraCache-Delivery-Source-Frame-Version")) != 0;
         const struct public_declaration *boundary;
         struct handoff *entry;
-        if (!public_policy(request_id) || !public_policy(challenge) || !public_policy(recipe)) goto reply;
+        if (!public_policy(request_id) || !public_policy(challenge) || (!source_only && !public_policy(recipe))) goto reply;
+        if ((source_only || frame_requested) &&
+            (!delivery_header_equals(ctx->http_req,HDR("X-UltraCache-Delivery-Source-Frame-Version"),"1") ||
+             !delivery_id || !original_url || !delivery_relative(original_url))) goto reply;
+        if (source_only && (http_CountHdr(ctx->http_req,HDR("X-UltraCache-Delivery-Reuse-Recipe")) ||
+            http_CountHdr(ctx->http_req,HDR("X-UltraCache-Private-Tag")) ||
+            http_CountHdr(ctx->http_req,HDR("X-UltraCache-Private-Scope-Revision")) ||
+            http_CountHdr(ctx->http_req,HDR("X-UltraCache-Private-Expected-Revision")) ||
+            http_CountHdr(ctx->http_req,HDR("X-UltraCache-Private-Transaction")) ||
+            http_CountHdr(ctx->http_req,HDR("X-UltraCache-Private-Lease")) ||
+            http_CountHdr(ctx->http_req,HDR("X-UltraCache-Private-Generation")))) goto reply;
         for (context_owner = scope->executions; context_owner; context_owner = context_owner->next)
             if (!strcmp(context_owner->request_id,request_id)) break;
         if (!context_owner || strcmp(context_owner->challenge,challenge) || !context_owner->live ||
@@ -560,7 +581,7 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
             !mutation_context_current(context_owner)) {
             context_owner = NULL; status = 409; reason = "execution-context-unavailable"; goto reply;
         }
-        if (*context_owner->recipe && strcmp(context_owner->recipe,recipe)) {
+        if (!source_only && *context_owner->recipe && strcmp(context_owner->recipe,recipe)) {
             context_owner = NULL; status = 409; reason = "delivery-recipe-changed"; goto reply;
         }
         entry = context_owner->delivery_key ? delivery_entry(context_owner->delivery_key) : NULL;
@@ -572,7 +593,7 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
             strcmp(delivery->host,scope->host) || (original_url && strcmp(delivery->public_seed &&
                 delivery->public_seed->phase == PS_BATCH ? delivery->public_seed->operation : delivery->url,original_url)) ||
             strcmp(delivery->reuse_origin_request,request_id) || strcmp(delivery->reuse_origin_challenge,challenge) ||
-            (*delivery->reuse_recipe && strcmp(delivery->reuse_recipe,recipe)) ||
+            (!source_only && *delivery->reuse_recipe && strcmp(delivery->reuse_recipe,recipe)) ||
             (delivery->selection_scope && strcmp(delivery->selection_scope,scope->scope)) ||
             (delivery->selection_policy && strcmp(delivery->selection_policy,scope->native_policy)) ||
             (delivery->wordpress_policy && strcmp(delivery->wordpress_policy,scope->wordpress_policy)))) {
@@ -581,9 +602,17 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
         if (!delivery && (delivery_id || original_url)) {
             context_owner = NULL; status = 409; reason = "delivery-owner-unavailable"; goto reply;
         }
-        memcpy(context_owner->recipe,recipe,65);
-        if (delivery) memcpy(delivery->reuse_recipe,recipe,65);
-        status = 200; reason = "delivery-context-provisional"; goto reply;
+        if (source_only || frame_requested) {
+            if (!delivery || strcmp(delivery->url,original_url) ||
+                !(source_frame = source_frame_reply_copy_locked(delivery,context_owner))) {
+                delivery = NULL; context_owner = NULL; status = 409; reason = "source-frame-unavailable"; goto reply;
+            }
+        }
+        if (!source_only) {
+            memcpy(context_owner->recipe,recipe,65);
+            if (delivery) memcpy(delivery->reuse_recipe,recipe,65);
+        }
+        status = 200; reason = source_only ? "source-frame-ready" : "delivery-context-provisional"; goto reply;
     }
     if (!strcmp(operation,"private-authority-context")) {
         if (id) {
@@ -686,7 +715,8 @@ VCL_INT vmod_reuse_control(VRT_CTX, struct vmod_priv *priv, VCL_STRING site, VCL
         }
     }
 reply:
-    status = reuse_control_reply(task,status,reason,scope,tag,transaction,context_owner,delivery,observation);
+    status = reuse_control_reply(task,status,reason,scope,tag,transaction,context_owner,delivery,observation,source_only,source_frame);
+    delivery_source_frame_free(source_frame);
     pthread_mutex_unlock(&lock); return status;
 }
 VCL_BOOL vmod_reuse_control_synth(VRT_CTX, struct vmod_priv *priv) {

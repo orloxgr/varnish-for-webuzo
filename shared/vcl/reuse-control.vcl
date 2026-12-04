@@ -24,7 +24,7 @@ sub scp_reuse_negotiate {
     }
 }
 sub scp_reuse_control {
-    if (req.http.X-UltraCache-Operation ~ "^(private-authority-context|private-mutation-begin|private-mutation-commit|private-mutation-ack|private-generation-publish|private-tag-retire|delivery-reuse-context)$") {
+    if (req.http.X-UltraCache-Operation ~ "^(private-authority-context|private-mutation-begin|private-mutation-commit|private-mutation-ack|private-generation-publish|private-tag-retire|delivery-reuse-context|delivery-source-context)$") {
         set req.http.X-SCP-Selection-Operation = "actions";
         call scp_selection_context;
         unset req.http.X-SCP-Selection-Operation;

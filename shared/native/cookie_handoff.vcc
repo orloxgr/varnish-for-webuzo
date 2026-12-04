@@ -240,7 +240,7 @@ $Restrict vcl_backend_response
 
 Validate the bound snapshot-only response before stripping its ephemeral proof.
 
-$Function INT delivery_deliver(PRIV_TOP, STRING target, INT occurrences, BOOL begin = 0)
+$Function INT delivery_deliver(PRIV_TOP, PRIV_VCL, STRING target, INT occurrences, BOOL begin = 0)
 $Restrict vcl_deliver
 
 UltraCache only: begin an eligible parent HIT prepare, or validate/restore its

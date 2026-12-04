@@ -8,12 +8,13 @@ work mentioned in an earlier entry. For current behavior and installation, see
 ## Unreleased
 
 - Catch up the committed shared native/VCL implementation through Hestia
-  `1326319`, including negotiated retention of approved raw public parents
+  `930b22d`, including negotiated retention of approved raw public parents
   during the original inline response, without another application render.
-- Include dormant native source inventory, decoded ESI coordinates, owned COPY
-  output, gzip encoding and prepare-bound source frames. These components have
-  no production JavaScript projection caller; their presence does not enable
-  that unfinished integration. See [catchup scope](docs/HESTIA-CATCHUP.md).
+- Integrate prepare-bound source readback and original-order native COPY after
+  a genuine private reuse miss under a separately registered JavaScript policy.
+  Preserve actual gzip-stored sources and negotiated identity/gzip output.
+  Full application JavaScript projection remains unfinished; see
+  [catchup scope](docs/HESTIA-CATCHUP.md).
 - Carry source-manifest metadata independently of private reuse when fragment
   storage is OFF. Invalid optional metadata leaves the original response intact.
 - Recognize an already approved public fragment from its actual backend URL

@@ -408,6 +408,7 @@ sub scp_ultracache_deliver {
     if (req.http.X-SCP-Delivery-State == "1") { return (restart); }
     if (req.http.X-SCP-Delivery-State == "2") { return (synth(200, "Private document")); }
     if (req.http.X-SCP-Delivery-State == "-2") { return (synth(409,"Public fragment state conflict")); }
+    if (req.http.X-SCP-Delivery-State == "-406") { return (synth(406,"No acceptable document encoding")); }
     if (req.http.X-SCP-Delivery-State == "-1") { return (synth(503, "Delivery continuation failed")); }
     unset req.http.X-SCP-Delivery-State;
     if (cookie_handoff.delivery_warm_parent_result()) {

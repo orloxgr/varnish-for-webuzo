@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Internal TOP-owned acquisition primitive. No VCC entry, wire capability or
- * production caller: canonical public CHILD dispatch before private lookup and
- * authenticated private-boundary classification are still required integration.
+ * Internal TOP-owned acquisition primitive. No VCC entry or wire capability.
+ * The source-composition owner provides canonical public CHILD dispatch before
+ * private lookup and authenticated private-boundary classification.
  * Never invent a child digest from its URL or use the private object namespace.
  */
 #ifdef UC_NATIVE_PRIVATE_REUSE

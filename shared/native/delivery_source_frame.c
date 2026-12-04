@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Dormant immutable source-analysis lease. No wire serializer, public VCC entry,
- * capability or production freeze caller. This is not a private reuse grant.
+ * Immutable source-analysis lease on the original authenticated prepare.
+ * No public VCC entry or global capability. This is not a private reuse grant.
  */
 #ifdef UC_NATIVE_PUBLIC_PROBE
 enum source_frame_phase { SOURCE_FRAME_FROZEN, SOURCE_FRAME_ACTIVE, SOURCE_FRAME_CAPTURED, SOURCE_FRAME_REVOKED };
@@ -175,7 +175,7 @@ static struct delivery_public_view *source_frame_view_copy(const struct delivery
     if (v->event_count) memcpy(copy->events,v->events,v->event_count*sizeof(*v->events));
     return copy;
 }
-static inline struct delivery_source_frame *source_frame_reply_copy_locked(
+static struct delivery_source_frame *source_frame_reply_copy_locked(
     const struct continuation *d, const struct mutation_execution *execution) {
     const struct delivery_source_frame *f = d ? d->source_frame : NULL;
     struct delivery_source_frame *copy;
@@ -201,10 +201,87 @@ static inline struct delivery_source_frame *source_frame_reply_copy_locked(
 fail:
     delivery_source_frame_free(copy); return NULL;
 }
+/* Stream binary-safe public bytes into the already owned control reply. No
+ * native object/task pointers or private fragment bodies cross this boundary. */
+static void source_frame_base64(struct vsb *json, const unsigned char *body, size_t length) {
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0;
+    VSB_putc(json,'"');
+    while (i < length) {
+        unsigned a = body[i++], b = 0, c = 0, remaining = 0;
+        if (i < length) { b = body[i++]; ++remaining; }
+        if (i < length) { c = body[i++]; ++remaining; }
+        VSB_putc(json,alphabet[a>>2]); VSB_putc(json,alphabet[((a&3)<<4)|(b>>4)]);
+        VSB_putc(json,remaining ? alphabet[((b&15)<<2)|(c>>6)] : '=');
+        VSB_putc(json,remaining == 2 ? alphabet[c&63] : '=');
+    }
+    VSB_putc(json,'"');
+}
+static int source_frame_json_units(struct vsb *json, const struct delivery_source_frame *f, int private_units) {
+    size_t i, k;
+    int first = 1;
+    VSB_putc(json,'[');
+    for (i = 0; i < f->count; ++i) {
+        const struct delivery_source_frame_unit *u = &f->units[i];
+        const struct delivery_public_view *v = u->view;
+        if (!!u->private_unit != private_units) continue;
+        if (!first) VSB_putc(json,',');
+        first = 0;
+        VSB_cat(json,"{\"unitRef\":"); reuse_json(json,u->unit_ref);
+        reuse_json_field(json,"occurrenceRef",u->occurrence_ref);
+        reuse_json_field(json,"generation",u->generation);
+        reuse_json_field(json,"scope",private_units ? "private" : "public");
+        reuse_json_field(json,"applicationScope",u->application_scope);
+        if (private_units) {
+            reuse_json_field(json,"boundaryLease",u->boundary_lease);
+            reuse_json_field(json,"url",u->url);
+            reuse_json_field(json,"manifestDescriptor",u->descriptor);
+            VSB_printf(json,",\"rowOccurrences\":%" PRIu64,u->row_occurrences);
+        } else {
+            if (!v || (v->length && !v->body)) return 0;
+            VSB_printf(json,",\"byteLength\":%zu",v->length);
+            reuse_json_field(json,"bodySha256",v->body_sha256);
+            VSB_cat(json,",\"bodyBase64\":"); source_frame_base64(json,v->body,v->length);
+            VSB_cat(json,",\"extents\":[");
+            for (k = 0; k < v->extent_count; ++k) {
+                const struct delivery_view_extent *e = &v->extents[k];
+                if (k) VSB_putc(json,',');
+                VSB_printf(json,"{\"offset\":%zu,\"length\":%zu,\"output\":%s",e->offset,e->length,e->output ? "true" : "false");
+                reuse_json_field(json,"sha256",e->sha256); VSB_putc(json,'}');
+            }
+            VSB_cat(json,"],\"events\":[");
+            for (k = 0; k < v->event_count; ++k) {
+                const struct delivery_view_event *e = &v->events[k];
+                if (e->occurrence >= f->count) return 0;
+                if (k) VSB_putc(json,',');
+                VSB_printf(json,"{\"offset\":%zu,\"order\":%zu",e->offset,e->order);
+                reuse_json_field(json,"occurrenceRef",f->units[e->occurrence].occurrence_ref); VSB_putc(json,'}');
+            }
+            VSB_putc(json,']');
+        }
+        VSB_putc(json,'}');
+    }
+    VSB_putc(json,']'); return 1;
+}
+static int source_frame_json(struct vsb *json, const struct delivery_source_frame *f) {
+    if (!f || !f->count || !f->units || f->units[0].private_unit) return 0;
+    VSB_cat(json,",\"sourceFrame\":{\"version\":1");
+    reuse_json_field(json,"frameId",f->id); reuse_json_field(json,"publicSourceContext",f->context);
+    reuse_json_field(json,"entryMode",f->entry_mode); reuse_json_field(json,"javascriptPolicy",f->javascript_policy);
+    reuse_json_field(json,"applicationScope",f->application_scope); reuse_json_field(json,"manifestIdentity",f->manifest);
+    reuse_json_field(json,"rootOccurrenceRef",f->units[0].occurrence_ref);
+    VSB_cat(json,",\"publicUnits\":");
+    if (!source_frame_json_units(json,f,0)) return 0;
+    VSB_cat(json,",\"privateBoundaries\":");
+    if (!source_frame_json_units(json,f,1)) return 0;
+    VSB_putc(json,'}'); return 1;
+}
 #else
 static void delivery_source_frame_free(struct delivery_source_frame *f) { (void)f; }
 static void source_frame_bind_locked(struct continuation *d, struct task *t, struct mutation_execution *e) { (void)d; (void)t; (void)e; }
 static void source_frame_close_locked(struct task *t) { (void)t; }
 static void source_frame_capture_locked(struct continuation *d, struct task *t, int valid) { (void)d; (void)t; (void)valid; }
 static int source_frame_prepare_version_locked(const struct continuation *d, const struct task *t) { (void)d; (void)t; return 0; }
+static struct delivery_source_frame *source_frame_reply_copy_locked(const struct continuation *d, const struct mutation_execution *e) { (void)d; (void)e; return NULL; }
+static int source_frame_json(struct vsb *json, const struct delivery_source_frame *f) { (void)json; (void)f; return 0; }
 #endif

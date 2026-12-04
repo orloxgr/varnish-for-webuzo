@@ -1,7 +1,9 @@
 # Internal expanded COPY prototype
 
-Status: dormant native component. No production caller, application wire,
-capability advertisement or persistent expanded-document cache. This is not
+Status: partial native integration behind a separately registered application
+policy, without global capability advertisement or a persistent expanded-document
+cache. Source-control readback and original-order COPY have production callers;
+the complete application projection wire/caller is unfinished. This is not
 completion of Native/Defer/Delay JavaScript projection.
 
 ## Internal program and ownership
@@ -190,18 +192,17 @@ identity for repeated placements. A hypothetical nested private ESI fixture is
 not evidence of current producer topology. Public nesting still follows actual
 native include events. No new private subtree interpreter is introduced.
 
-This remains a component, without a public frame serializer, VCC entry,
-capability, control-operation branch or production freeze caller. Private
-export instrumentation exercised authenticated source-only control without a
-private reuse candidate, independent reply bytes after actual frame retirement,
-replay refusal, idempotent JavaScript declaration and refusal after only that
-policy changed. The changed declaration also retired the prepared source, so
-the existing owner rejected its response rather than rendering it again. A
-fixture-only compile failure and failed controls remain separate evidence.
-Another native pair kept captured identity after the prepare execution ended
-and verified that readback closed on real response headers while the producer
-was still streaming the JSON body. These are synthetic-producer component
-checks, not a WordPress decoder, plan or browser qualification.
+Earlier private export instrumentation exercised authenticated source-only
+control without a private reuse candidate, independent reply bytes after actual
+frame retirement, replay refusal, idempotent JavaScript declaration and refusal
+after only that policy changed. The changed declaration also retired the
+prepared source, so the existing owner rejected its response rather than
+rendering it again. A fixture-only compile failure and failed controls remain
+separate evidence. Another native pair kept captured identity after the prepare
+execution ended and verified that readback closed on real response headers
+while the producer was still streaming the JSON body. These are
+synthetic-producer component checks, not a WordPress decoder, plan or browser
+qualification.
 
 ## Independent source-manifest authority
 
@@ -263,12 +264,62 @@ empty preceding query field was recognized, while a second question mark
 inside another value was not treated as the endpoint parameter. Both retained
 PASS behavior without a shared HIT.
 
-The native cases use synthetic producers and private export instrumentation,
-not an actual WordPress producer/decoder/plan. Production source-control
-serialization, the once-owned freeze/caller, private derived-unit binding and
-the full application/native path remain unfinished and unadvertised. A late
-optional planner decline after acquisition also needs an original-order owned
-COPY fallback: ordinary ESI alone can re-fetch uncached public children. No
-second provider execution is an acceptable substitute. A source-frame-only
-analysis lease never changes private cache permission or grants shared
-admission.
+## Production source readback and fresh-prepare integration
+
+The existing authenticated control gate now accepts `delivery-source-context`.
+It requires the exact source version, live original prepare execution/challenge,
+delivery request ID, original URL and current registered namespace. Source-only
+requests reject recipe/tag/mutation fields. The response retains the existing
+common scope/epoch/incarnation/revision/policy/host/site fields and exact
+execution/delivery/URL echoes, followed by the independent `sourceFrame`.
+It contains no fabricated recipe digest, provisional reuse approval or cached
+fragment list. Optional frame readback on genuine `delivery-reuse-context`
+retains that operation's existing recipe semantics.
+
+The serializer copies public bytes as binary-safe base64, native extents and
+ordered include events, plus opaque terminal private-boundary leases. It emits
+no private fragment body or native task/object pointer. Empty decoded native
+extents remain explicit; they are not silently normalized to fit a client.
+Malformed source versions and unrelated source-only authority fields fail;
+wrong execution, delivery, URL, revoked source or expired readback is unavailable.
+Ordinary unauthenticated control requests remain rejected by the existing gate.
+
+The selected raw-parent path now attempts acquisition after a genuine reuse
+miss, before the original fresh private prepare. It requires the separately
+registered JavaScript policy and actual committed source-manifest receipt.
+Missing/invalid optional metadata declines this integration before any child
+acquisition, preserving the ordinary original path. Complete current acquisition
+freezes the frame once and binds it to the actual prepare task. An incomplete
+acquired source refuses before prepare/output rather than fetching it again
+through ordinary ESI.
+
+With no JavaScript plan installed, the finalizer builds original-order COPY
+directly from native output extents/include events and exact accepted terminal
+private rows. It retains the frame's policy, occurrence/generation/body hashes,
+native current-source checks and issuer-header order. Identity needs no extra
+fetch; gzip uses the existing owned native encoding stage. The generated VCL
+call is unchanged; its existing delivery VMOD function receives automatic VCL
+private state for that owned backend. No acceptable supported encoding returns
+HTTP 406. Late source invalidation refuses output without another provider run.
+This gives later optional planner refusal an original-order output path; the
+projection response parser and transformed/derived-unit binding are still absent.
+
+An uninstrumented full native build exercised this actual control/freeze/bind/
+COPY path with a synthetic signed producer and fragment caching OFF: identity,
+native gzip, bad optional metadata and real source invalidation. Existing
+genuine cached reuse and selected-parent provenance remained qualified. A
+simulated unknown internal receipt on the same installed SDK retained Basic HIT
+and ordinary public ESI fallback; it is not evidence for another engine ABI.
+An isolated native storage pair also forced the actual parent through
+`esi_gzip`, preserving its zero-decoded-length header/trailer extents. Production
+readback and exact original COPY passed with both identity and gzip frontend
+output. This qualifies the synthetic native representation independently of the
+application decoder and of frontend gzip alone.
+
+This integration covers a selected raw-parent HIT followed by a fresh prepare
+after a genuine reuse miss. The initial cold inline result and successful reuse
+fast path still need separately bound whole-document JavaScript projection.
+The actual WordPress/native transport/decoder/plan path and derived private
+units remain unfinished and unadvertised. A source-frame-only analysis lease
+never changes private cache permission or grants shared admission. Basic has
+neither ESI nor an application dependency.

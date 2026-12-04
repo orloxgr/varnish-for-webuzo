@@ -29,6 +29,7 @@ struct inventory_fetch_result;
 static void inventory_fetch_results_free(struct inventory_fetch_result *);
 struct delivery_copy_state;
 struct delivery_source_frame;
+struct vsb;
 struct mutation_execution;
 struct public_fill_receipt;
 static int source_manifest_receipt_capture(VRT_CTX, struct continuation *, struct public_fill_receipt *);
@@ -37,6 +38,10 @@ static void source_frame_bind_locked(struct continuation *, struct task *, struc
 static void source_frame_close_locked(struct task *);
 static void source_frame_capture_locked(struct continuation *, struct task *, int);
 static int source_frame_prepare_version_locked(const struct continuation *, const struct task *);
+static struct delivery_source_frame *source_frame_reply_copy_locked(const struct continuation *, const struct mutation_execution *);
+static int source_frame_json(struct vsb *, const struct delivery_source_frame *);
+static int source_composition_prepare(VRT_CTX, struct continuation *);
+static int source_composition_finish(VRT_CTX, struct continuation *, struct vmod_priv *);
 static void delivery_copy_state_free(struct delivery_copy_state *);
 static int delivery_copy_active(VRT_CTX);
 static int copy_encode_active(VRT_CTX);
@@ -305,7 +310,7 @@ struct continuation {
     struct inventory_manifest *inventory_manifest;
     struct inventory_fetch_result *inventory_results;
     struct delivery_copy_state *copy_state;
-    struct delivery_source_frame *source_frame; /* dormant, exact prepare analysis lease */
+    struct delivery_source_frame *source_frame; /* optional exact prepare analysis lease */
 };
 static int source_retention_capture(VRT_CTX, struct continuation *);
 static int source_retention_current(const struct continuation *);
@@ -1555,7 +1560,7 @@ static int delivery_cookie_marker(const struct http *hp) {
     if (!http_GetHdr(hp,h_cookie_delivery,&value)) return 0;
     return http_CountHdr(hp,h_cookie_delivery) == 1 && !strcmp(value,"1") ? 1 : -1;
 }
-VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target,
+VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, struct vmod_priv *vcl_priv, VCL_STRING target,
     VCL_INT occurrences, VCL_BOOL begin) {
     struct continuation *d = priv->priv;
     unsigned i;
@@ -1628,6 +1633,9 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target
         if (reuse_result == REUSE_PLAN_HIT) {
             d->phase = D_DELIVERED; d->outcome = 1; return 0;
         }
+        /* Genuine reuse remains unchanged. Only a fresh actual prepare may
+         * bind this separately registered initial-source frame. */
+        if (source_composition_prepare(ctx,d) < 0) { d->phase = D_FAILED; return -1; }
         d->phase = D_QUEUED;
         return 1;
     }
@@ -1784,6 +1792,10 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, VCL_STRING target
         if (d->phase == D_READY && !d->reuse_done && delivery_reuse_schedule(ctx,priv,d)) return 1;
         if (!delivery_append_cookies(ctx,d)) { d->phase = D_FAILED; return -1; }
         d->phase = D_DELIVERED;
+        {
+            int composed = source_composition_finish(ctx,d,vcl_priv);
+            if (composed < 0) { d->phase = D_FAILED; return composed == -406 ? -406 : -1; }
+        }
         return 0;
     }
     return -1;
@@ -1957,3 +1969,4 @@ int vmod_delivery_event(VRT_CTX, struct vmod_priv *priv, enum vcl_event_e event)
 #include "delivery_copy_encoding.c"
 #include "delivery_source_frame.c"
 #include "delivery_source_manifest_runtime.c"
+#include "delivery_source_composition.c"

@@ -1,9 +1,11 @@
 # Internal public source acquisition
 
-Status: internal, dormant acquisition component. No production caller, VCC
-entry, capability advertisement, application handoff, projected private metadata
-or JavaScript projection is implemented by this component. Existing legacy
-private reuse and Basic remain unchanged.
+Status: historical acquisition-component qualification. References below to
+dormant callers describe that earlier stage. The current separately negotiated
+source-frame readback and original-order COPY integration is documented in
+[the COPY prototype](expanded-copy-prototype.md). Complete application JavaScript
+projection remains unfinished. Existing genuine private reuse and Basic keep
+their existing paths.
 
 ## Implemented source components
 
