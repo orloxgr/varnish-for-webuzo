@@ -37,17 +37,27 @@ struct public_fill_receipt {
     char token[65];
     unsigned state; /* 0 pending, 1 committed, 2 revoked */
     unsigned pure_parent; /* canonical empty expanded-private closure */
+    unsigned raw_source;
     double deadline;
     uint64_t revision;
+    struct delivery_source_manifest *source_manifest; /* source-only descriptor authority */
+    unsigned source_manifest_declined;
+    char source_generation[65], source_representation[65]; /* actual committed native object */
 };
+static void public_fill_receipt_free(struct public_fill_receipt *r) {
+    if (!r) return;
+    delivery_source_manifest_free(r->source_manifest); free(r);
+}
 struct public_declaration {
     struct public_declaration *next;
     char *site, *host, *scope, *wordpress_policy, *names, *guest_policy;
     unsigned public_source;
     unsigned public_projection;
     unsigned inline_selection, inline_cookie_selection, personal_selection;
+    unsigned source_retention;
     unsigned guest_public_esi;
     unsigned public_seed;
+    char javascript_policy[65]; /* separate optional initial-execution declaration */
     uint64_t public_fill_revision, identity;
     struct public_fill_receipt *public_fills; /* authority metadata only, no bytes */
     unsigned backend_features;
@@ -59,14 +69,14 @@ static void public_seed_revoke_locked(struct public_declaration *p) {
     struct public_fill_receipt *r;
     for (r = p->public_fills; r; r = r->next) if (!r->state) r->state = 2;
     if (p->public_fill_revision != UINT64_MAX) ++p->public_fill_revision;
-    else p->public_seed = 0;
+    else { p->public_seed = 0; p->source_retention = 0; }
 }
 static unsigned public_selection_vcls;
 static char public_registry_epoch[65];
 
 static void public_declaration_free(struct public_declaration *p) {
     size_t i;
-    while (p->public_fills) { struct public_fill_receipt *r = p->public_fills; p->public_fills = r->next; free(r); }
+    while (p->public_fills) { struct public_fill_receipt *r = p->public_fills; p->public_fills = r->next; public_fill_receipt_free(r); }
     for (i = 0; i < BUCKETS; ++i) while (p->guest_inputs[i]) {
         struct guest_input_publication *next = p->guest_inputs[i]->next;
         guest_input_publication_free(p->guest_inputs[i]); p->guest_inputs[i] = next;
@@ -208,7 +218,15 @@ VCL_STRING vmod_selection_epoch(VRT_CTX) {
 VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
     VCL_STRING scope, VCL_STRING wordpress_policy, VCL_STRING names, VCL_BOOL enabled, VCL_STRING guest_policy) {
     struct public_declaration *next = NULL, **p;
+    const char *javascript = NULL;
     int participating = enabled || fragment_declaration_active(ctx,scope);
+    if (http_GetHdr(ctx->http_req,HDR("X-UltraCache-Public-Selection-JavaScript-Policy"),&javascript)) {
+#ifndef UC_NATIVE_PUBLIC_PROBE
+        return 0;
+#endif
+        if (http_CountHdr(ctx->http_req,HDR("X-UltraCache-Public-Selection-JavaScript-Policy")) != 1 ||
+            strncmp(javascript,"1.",2) || !public_policy(javascript+2)) return 0;
+    }
     if (!site || !*site || !host || !*host || !delivery_selection_scope_valid(scope) ||
         (participating && (!public_policy(wordpress_policy) || (guest_policy && *guest_policy && !public_policy(guest_policy))))) return 0;
     if (participating) {
@@ -218,6 +236,7 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         next->wordpress_policy = strdup(wordpress_policy); next->names = public_names(names);
         next->guest_policy = strdup(guest_policy ? guest_policy : "");
         next->parent_enabled = enabled;
+        if (javascript) memcpy(next->javascript_policy,javascript+2,65);
         next->backend_features = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Backend-Features-Version"),"1");
         next->public_source = delivery_header_equals(ctx->http_req,
@@ -229,6 +248,8 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         next->inline_cookie_selection = next->inline_selection && next->public_source && next->public_projection &&
             next->guest_policy && *next->guest_policy && delivery_header_equals(ctx->http_req,
                 HDR("X-UltraCache-Public-Selection-Inline-Cookie-Version"),"1");
+        next->source_retention = enabled && next->inline_selection && next->public_source && next->public_projection &&
+            delivery_header_equals(ctx->http_req,HDR("X-UltraCache-Public-Selection-Source-Retention-Version"),"1");
         next->personal_selection = delivery_header_equals(ctx->http_req,
             HDR("X-UltraCache-Public-Selection-Personal-Version"),"1");
         next->guest_public_esi = delivery_header_equals(ctx->http_req,
@@ -251,10 +272,12 @@ VCL_BOOL vmod_selection_register(VRT_CTX, VCL_STRING site, VCL_STRING host,
         /* Authenticated readvertisement of the same policy is idempotent.
          * An actual policy/owner change drops the associated input evidence. */
         if (next && !strcmp(old->wordpress_policy,next->wordpress_policy) &&
+            !strcmp(old->javascript_policy,next->javascript_policy) &&
             !strcmp(old->names,next->names) && !strcmp(old->guest_policy,next->guest_policy) &&
             old->public_source == next->public_source && old->public_projection == next->public_projection &&
             old->inline_selection == next->inline_selection &&
             old->inline_cookie_selection == next->inline_cookie_selection &&
+            old->source_retention == next->source_retention &&
             old->personal_selection == next->personal_selection &&
             old->guest_public_esi == next->guest_public_esi &&
             old->public_seed == next->public_seed && old->backend_features == next->backend_features &&
@@ -374,6 +397,14 @@ VCL_BOOL vmod_selection_inline_cookie(VRT_CTX, VCL_STRING site, VCL_STRING host,
     if (!site || !host || !delivery_selection_scope_valid(scope)) return 0;
     pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
     available = p && p->inline_cookie_selection;
+    pthread_mutex_unlock(&lock); return available;
+}
+VCL_BOOL vmod_selection_source_retention(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
+    const struct public_declaration *p;
+    int available;
+    (void)ctx;
+    pthread_mutex_lock(&lock); p = public_declaration(site,host,scope);
+    available = p && p->parent_enabled && p->source_retention;
     pthread_mutex_unlock(&lock); return available;
 }
 VCL_BOOL vmod_selection_guest_public_esi(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STRING scope) {
@@ -779,6 +810,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     pthread_mutex_unlock(&lock);
     snprintf(d->request_id,sizeof(d->request_id),"%" PRIu64,entry->key);
     if (!public_seed_capture(ctx,d)) return -1;
+    if (d->inline_requested && !source_retention_capture(ctx,d)) return -1;
     d->restart = ctx->req->restarts; d->phase = D_PREPARE;
     if (g && (g->disabled || fallback)) g->fallback_restart = 0;
     http_ForceHeader(ctx->http_req,h_key,d->request_id);
@@ -945,13 +977,14 @@ static int inline_selection_parse(VRT_CTX, struct continuation *d) {
     if (d->inline_requested == INLINE_ORIGINAL_COOKIE) {
         /* Reuse the actual-owner grammar: the optional guest can never erase
          * the mandatory original result when its declared inputs differ. */
-        ok = delivery_personal_selection_parse(d->body,d->length,d->request_id,d->url,
+        ok = delivery_personal_selection_parse_manifest(d->body,d->length,d->request_id,d->url,
             d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
-            &d->selection,&guest,&d->document,&d->diagnostic_reason,d->guest_public_esi);
+            &d->selection,&guest,&d->document,&d->diagnostic_reason,d->guest_public_esi,
+            &source,d->source_retention != NULL,d->source_frame_version);
     } else {
-        ok = delivery_inline_selection_parse_extended(d->body,d->length,d->request_id,d->url,
+        ok = delivery_inline_selection_parse_manifest(d->body,d->length,d->request_id,d->url,
             d->selection_policy,d->wordpress_policy,d->guest_policy,d->guest_epoch,d->selection_scope,
-            &source,&d->selection,&d->document,&d->diagnostic_reason,d->guest_public_esi);
+            &source,&d->selection,&d->document,&d->diagnostic_reason,d->guest_public_esi,d->source_frame_version);
     }
     if (!ok) goto done;
     if (d->document) {
@@ -988,6 +1021,12 @@ static int inline_selection_parse(VRT_CTX, struct continuation *d) {
     d->source_deadline = d->prepare_response_time+(double)(source ?
         source->parent->fresh_remaining : d->selection->parent->fresh_remaining);
     if (!d->source_manifest) { ok = 0; goto done; }
+    if (source && d->source_retention && source->parent->fresh_remaining) {
+        d->source_retention->source = source;
+        d->source_retention->deadline = d->prepare_response_time+(double)source->parent->fresh_remaining;
+        d->source_retention->phase = 1;
+        source = NULL; /* Keep its independently attested bytes before guest selection. */
+    }
     if (d->inline_requested == INLINE_ORIGINAL_COOKIE && guest && d->guest_requested &&
         d->selection->parent->fresh_remaining && guest->parent->fresh_remaining &&
         guest_fill_inputs_equal(guest->guest_inputs,d->cookie) &&
@@ -1049,6 +1088,7 @@ VCL_STRING vmod_selection_variant(VRT_CTX, struct vmod_priv *priv) {
     const struct guest_request *g = guest_context(ctx);
     const char *value;
     if (ctx->req->esi_level) return NULL;
+    if (source_retention_filling(d)) return d->lookup_variant;
     if (!d) {
         value = g && g->projected_variant_restart == ctx->req->restarts ? g->projected_variant : NULL;
     } else if (!d->selection_entry) {
@@ -1083,6 +1123,7 @@ VCL_BOOL vmod_selection_local(VRT_CTX, struct vmod_priv *priv) {
     (void)ctx;
     if (!task || !task->key) return 0;
     pthread_mutex_lock(&lock); entry = delivery_entry(task->key);
-    if (entry && entry->delivery) selected = entry->delivery->selection_entry && entry->delivery->snapshot_mode;
+    if (entry && entry->delivery) selected = source_retention_filling(entry->delivery) ||
+        (entry->delivery->selection_entry && entry->delivery->snapshot_mode);
     pthread_mutex_unlock(&lock); return selected;
 }

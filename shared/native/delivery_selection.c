@@ -9,6 +9,7 @@
 
 static int reuse_skip_value(struct reader *);
 static struct delivery_reuse_recipe *guest_inputs_read(const char *, size_t, uint64_t);
+static int source_manifest_read(struct reader *, struct delivery_source_manifest **);
 
 /* Application routing metadata, not a cookie decision. Compare the literal
  * frontend path; never decode a query or confuse /shop/ with /shopper/. */
@@ -42,6 +43,7 @@ void delivery_selection_free(struct delivery_public_selection *s) {
         free(s->manifest); free(s->target); delivery_public_parent_free(s->parent);
         delivery_free_fragments(s->fragments); delivery_free_fragments(s->public_includes); delivery_public_projection_free(s->resolved);
         free(s->public_fragment_ticket); delivery_free_fragments(s->public_fragments);
+        delivery_source_manifest_free(s->source_manifest);
         delivery_reuse_recipe_free(s->guest_inputs); free(s->guest_source_manifest); free(s);
     }
 }
@@ -359,8 +361,11 @@ static int selection_reject(const char **reason, const char *value) {
     if (reason && !*reason) *reason = value;
     return 0;
 }
-static int selected_public(struct reader *r, const char *policy, const char *wordpress_policy,
-    struct delivery_public_selection **output, int source_only, int projected, const char **reason) {
+int delivery_selection_source_manifest_status(const struct delivery_public_selection *s) {
+    return s && s->source_manifest ? 1 : s && s->source_manifest_declined ? -1 : 0;
+}
+static int selected_public_mode(struct reader *r, const char *policy, const char *wordpress_policy,
+    struct delivery_public_selection **output, int source_only, int projected, const char **reason, unsigned manifest_version) {
     struct delivery_public_selection *s = calloc(1,sizeof(*s));
     unsigned seen = 0;
     uint64_t total = 0;
@@ -381,10 +386,20 @@ static int selected_public(struct reader *r, const char *policy, const char *wor
         else if (equal(key,"cookieDelivery")) bit = 256;
         else if (source_only && equal(key,"publicSource")) bit = 512;
         else if (projected && equal(key,"resolvedPublic")) bit = 1024;
+        else if (source_only && manifest_version == 1 && equal(key,"sourceManifest")) bit = 2048;
         else goto invalid;
         if (seen&bit) goto invalid;
         seen |= bit;
-        if (bit == 1024) {
+        if (bit == 2048) {
+            size_t start = r->offset;
+            /* Validate JSON structure through the existing scanner, but parse
+             * optional authority from the immutable original bytes. String
+             * decoding mutates the scanner buffer. Bad authority/allocation
+             * declines only the extension; original output remains owned. */
+            if (!r->original || !reuse_skip_value(r)) goto invalid;
+            if (!delivery_source_manifest_parse(r->original+start,r->offset-start,&s->source_manifest))
+                s->source_manifest_declined = 1;
+        } else if (bit == 1024) {
             if (!selection_public_projection(r,&s->resolved)) goto invalid;
         } else if (bit == 512) {
             if (!selection_source_role(r)) goto invalid;
@@ -415,7 +430,7 @@ static int selected_public(struct reader *r, const char *policy, const char *wor
         if (take(r,'}')) break;
         if (!take(r,',')) goto invalid;
     }
-    if (seen != ((source_only ? 701u : 255u)+(s->cookie_delivery ? 256u : 0u)+(projected ? 1024u : 0u))) {
+    if ((seen & ~2048u) != ((source_only ? 701u : 255u)+(s->cookie_delivery ? 256u : 0u)+(projected ? 1024u : 0u))) {
         selection_reject(reason,"selection-required-fields"); goto invalid;
     }
     if (!source_only && total != s->occurrences) { selection_reject(reason,"selection-occurrences"); goto invalid; }
@@ -423,14 +438,21 @@ static int selected_public(struct reader *r, const char *policy, const char *wor
     if (!delivery_selection_digest(s->parent->body,s->parent->length,digest) || strcmp(digest,s->parent->generation)) {
         selection_reject(reason,"selection-body-digest"); goto invalid;
     }
+    if (s->source_manifest && !delivery_source_manifest_matches(s->source_manifest,s->parent->generation,s->manifest,s->occurrences)) {
+        delivery_source_manifest_free(s->source_manifest); s->source_manifest = NULL; s->source_manifest_declined = 1;
+    }
     *output = s; return 1;
 invalid:
     delivery_selection_free(s); return selection_reject(reason,"selection-grammar");
 }
-static int selection_parse(const char *body, size_t length,
+static int selected_public(struct reader *r, const char *policy, const char *wordpress_policy,
+    struct delivery_public_selection **output, int source_only, int projected, const char **reason) {
+    return selected_public_mode(r,policy,wordpress_policy,output,source_only,projected,reason,0);
+}
+static int selection_parse_mode(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     struct delivery_public_selection **selection, struct delivery_private_document **document,
-    int source_only, int projection_mode, struct delivery_public_projection **resolved_only, const char **reason) {
+    int source_only, int projection_mode, struct delivery_public_projection **resolved_only, const char **reason, unsigned manifest_version) {
     struct reader r;
     unsigned seen = 0;
     int ok = 0;
@@ -438,9 +460,10 @@ static int selection_parse(const char *body, size_t length,
     if (!selection || !document) return selection_reject(reason,"selection-input");
     *selection = NULL; *document = NULL;
     if (resolved_only) *resolved_only = NULL;
-    if (!body || !length || length == SIZE_MAX || !request_id || !original_url || !policy || strlen(policy) != 64 ||
+    if (manifest_version > 1 || (!source_only && manifest_version) ||
+        !body || !length || length == SIZE_MAX || !request_id || !original_url || !policy || strlen(policy) != 64 ||
         !wordpress_policy || strlen(wordpress_policy) != 64) return selection_reject(reason,"selection-input");
-    r.buffer = malloc(length+1); r.length = length; r.offset = 0;
+    r.buffer = malloc(length+1); r.length = length; r.offset = 0; r.original = body;
     if (!r.buffer) return selection_reject(reason,"selection-allocation");
     memcpy(r.buffer,body,length); r.buffer[length] = 0;
     if (!take(&r,'{')) goto done;
@@ -463,7 +486,7 @@ static int selection_parse(const char *body, size_t length,
             if (!string(&r,&text) || !equal(text,bit == 2 ? request_id : original_url)) {
                 selection_reject(reason,bit == 2 ? "selection-request-binding" : "selection-url-binding"); goto done;
             }
-        } else if (bit == 8) { if (!selected_public(&r,policy,wordpress_policy,selection,source_only,projection_mode >= 0,reason)) goto done; }
+        } else if (bit == 8) { if (!selected_public_mode(&r,policy,wordpress_policy,selection,source_only,projection_mode >= 0,reason,manifest_version)) goto done; }
         else if (bit == 32) { if (!selection_public_projection(&r,resolved_only)) goto done; }
         else if (!private_document_type(&r,document,0)) goto done;
         if (take(&r,'}')) break;
@@ -479,6 +502,29 @@ done:
         if (resolved_only) { delivery_public_projection_free(*resolved_only); *resolved_only = NULL; }
     }
     return ok;
+}
+static int selection_parse(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    struct delivery_public_selection **selection, struct delivery_private_document **document,
+    int source_only, int projection_mode, struct delivery_public_projection **resolved_only, const char **reason) {
+    return selection_parse_mode(body,length,request_id,original_url,policy,wordpress_policy,
+        selection,document,source_only,projection_mode,resolved_only,reason,0);
+}
+int delivery_public_source_parse_manifest_diagnostic(const char *body, size_t length,
+    const char *request_id, const char *source_url, const char *policy, const char *wordpress_policy,
+    struct delivery_public_selection **selection, const char **reason, unsigned manifest_version) {
+    struct delivery_private_document *document = NULL;
+    return selection_parse_mode(body,length,request_id,source_url,policy,wordpress_policy,selection,&document,1,-1,NULL,reason,manifest_version);
+}
+int delivery_projected_selection_parse_manifest_diagnostic(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    enum delivery_projected_role role, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, struct delivery_public_projection **resolved_only,
+    const char **reason, unsigned manifest_version) {
+    if (reason) *reason = NULL;
+    if (role < DELIVERY_PROJECTED_PERSONAL || role > DELIVERY_PROJECTED_RESOLVER) return selection_reject(reason,"selection-role");
+    return selection_parse_mode(body,length,request_id,original_url,policy,wordpress_policy,selection,document,
+        role != DELIVERY_PROJECTED_PERSONAL,(int)role,resolved_only,reason,manifest_version);
 }
 int delivery_selection_parse(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
@@ -775,7 +821,7 @@ done:
 static int inline_selection_payload(struct reader *r, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
-    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi, unsigned manifest_version) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -791,7 +837,7 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
         if (seen&bit) return 0;
         seen |= bit;
         if (bit == 1) {
-            if (!selected_public(r,policy,wordpress_policy,source,1,1,reason)) return 0;
+            if (!selected_public_mode(r,policy,wordpress_policy,source,1,1,reason,manifest_version)) return 0;
         } else if (bit == 16) {
             if (*selection || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1)) return 0;
         } else if (bit == 2) {
@@ -812,21 +858,21 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
     }
     return seen == 4 || seen == 8;
 }
-int delivery_inline_selection_parse_extended(const char *body, size_t length,
+int delivery_inline_selection_parse_manifest(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
-    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi, unsigned manifest_version) {
     struct reader r;
     unsigned seen = 0;
     int ok = 0;
     if (reason) *reason = NULL;
     if (!source || !selection || !document) return selection_reject(reason,"inline-input");
     *source = NULL; *selection = NULL; *document = NULL;
-    if (!body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
+    if (manifest_version > 1 || !body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
         !wordpress_policy || !guest_policy || !epoch || !delivery_selection_scope_valid(scope))
         return selection_reject(reason,"inline-input");
-    r.buffer = malloc(length+1); r.length = length; r.offset = 0;
+    r.buffer = malloc(length+1); r.length = length; r.offset = 0; r.original = body;
     if (!r.buffer) return selection_reject(reason,"inline-allocation");
     memcpy(r.buffer,body,length); r.buffer[length] = 0;
     if (!take(&r,'{')) goto done;
@@ -848,7 +894,7 @@ int delivery_inline_selection_parse_extended(const char *body, size_t length,
                 selection_reject(reason,bit == 2 ? "inline-request-binding" : "inline-url-binding"); goto done;
             }
         } else if (!inline_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
-            source,selection,document,reason,public_esi)) goto done;
+            source,selection,document,reason,public_esi,manifest_version)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }
@@ -864,12 +910,21 @@ done:
     return ok;
 }
 
+int delivery_inline_selection_parse_extended(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **source, struct delivery_public_selection **selection,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    return delivery_inline_selection_parse_manifest(body,length,request_id,original_url,policy,wordpress_policy,
+        guest_policy,epoch,scope,source,selection,document,reason,public_esi,0);
+}
 /* Additive actual-owner completion. The selected owner result is mandatory;
  * optional guest bytes cannot replace it without the native input proof. */
 static int personal_selection_payload(struct reader *r, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **selected, struct delivery_public_selection **guest,
-    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi,
+    struct delivery_public_selection **source, unsigned source_retention, unsigned manifest_version) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -880,11 +935,14 @@ static int personal_selection_payload(struct reader *r, const char *policy, cons
         else if (equal(key,"guestPublic")) bit = 2;
         else if (public_esi && equal(key,"guestComposition")) bit = 4;
         else if (equal(key,"privateDocument")) bit = 8;
+        else if (source_retention && equal(key,"sourcePublic")) bit = 16;
         else return 0;
         if (seen&bit) return 0;
         seen |= bit;
         if (bit == 1) {
             if (!selected_public(r,policy,wordpress_policy,selected,0,1,reason)) return 0;
+        } else if (bit == 16) {
+            if (!selected_public_mode(r,policy,wordpress_policy,source,1,1,reason,manifest_version)) return 0;
         } else if (bit == 2 || bit == 4) {
             if (*guest || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,guest,reason,bit == 4)) return 0;
         } else if (!private_document_type(r,document,0)) return 0;
@@ -892,28 +950,36 @@ static int personal_selection_payload(struct reader *r, const char *policy, cons
         if (!take(r,',')) return 0;
     }
     if (seen == 8) return 1;
-    if (seen != 1 && seen != 3 && seen != 5) return selection_reject(reason,"personal-alternatives");
+    if ((seen & ~16u) != 1 && (seen & ~16u) != 3 && (seen & ~16u) != 5)
+        return selection_reject(reason,"personal-alternatives");
+    if (*source && (!delivery_public_projection_equal((*selected)->resolved,(*source)->resolved) ||
+        strcmp((*selected)->manifest,(*source)->manifest) ||
+        strcmp((*selected)->parent->generation,(*source)->parent->generation) ||
+        (*selected)->occurrences != (*source)->occurrences ||
+        (*selected)->cookie_delivery != (*source)->cookie_delivery))
+        return selection_reject(reason,"personal-retained-source-binding");
     if (*guest && (!delivery_public_projection_equal((*selected)->resolved,(*guest)->resolved) ||
         strcmp((*selected)->manifest,(*guest)->guest_source_manifest) ||
         strcmp((*selected)->parent->generation,(*guest)->guest_source_generation)))
         return selection_reject(reason,"personal-source-binding");
     return 1;
 }
-int delivery_personal_selection_parse(const char *body, size_t length,
+int delivery_personal_selection_parse_manifest(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **selected, struct delivery_public_selection **guest,
-    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi,
+    struct delivery_public_selection **source, unsigned source_retention, unsigned manifest_version) {
     struct reader r;
     unsigned seen = 0;
     int ok = 0;
     if (reason) *reason = NULL;
-    if (!selected || !guest || !document) return selection_reject(reason,"personal-input");
-    *selected = NULL; *guest = NULL; *document = NULL;
-    if (!body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
+    if (!selected || !guest || !document || !source) return selection_reject(reason,"personal-input");
+    *selected = NULL; *guest = NULL; *document = NULL; *source = NULL;
+    if (manifest_version > 1 || !body || !length || length == SIZE_MAX || !request_id || !original_url || !policy ||
         !wordpress_policy || !guest_policy || !epoch || !delivery_selection_scope_valid(scope))
         return selection_reject(reason,"personal-input");
-    r.buffer = malloc(length+1); r.length = length; r.offset = 0;
+    r.buffer = malloc(length+1); r.length = length; r.offset = 0; r.original = body;
     if (!r.buffer) return selection_reject(reason,"personal-allocation");
     memcpy(r.buffer,body,length); r.buffer[length] = 0;
     if (!take(&r,'{')) goto done;
@@ -935,7 +1001,7 @@ int delivery_personal_selection_parse(const char *body, size_t length,
                 selection_reject(reason,bit == 2 ? "personal-request-binding" : "personal-url-binding"); goto done;
             }
         } else if (!personal_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
-            selected,guest,document,reason,public_esi)) goto done;
+            selected,guest,document,reason,public_esi,source,source_retention,manifest_version)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }
@@ -946,9 +1012,29 @@ done:
         selection_reject(reason,"personal-grammar");
         delivery_selection_free(*selected); *selected = NULL;
         delivery_selection_free(*guest); *guest = NULL;
+        delivery_selection_free(*source); *source = NULL;
         delivery_private_document_free(*document); *document = NULL;
     }
     return ok;
+}
+
+int delivery_personal_selection_parse_retained(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **selected, struct delivery_public_selection **guest,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi,
+    struct delivery_public_selection **source, unsigned source_retention) {
+    return delivery_personal_selection_parse_manifest(body,length,request_id,original_url,policy,wordpress_policy,
+        guest_policy,epoch,scope,selected,guest,document,reason,public_esi,source,source_retention,0);
+}
+int delivery_personal_selection_parse(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **selected, struct delivery_public_selection **guest,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi) {
+    struct delivery_public_selection *source = NULL;
+    return delivery_personal_selection_parse_retained(body,length,request_id,original_url,policy,wordpress_policy,
+        guest_policy,epoch,scope,selected,guest,document,reason,public_esi,&source,0);
 }
 
 int delivery_inline_selection_parse(const char *body, size_t length,

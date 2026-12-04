@@ -178,6 +178,11 @@ $Restrict vcl_synth
 
 Accepted additive original-Cookie inline completion on the same selection owner.
 
+$Function BOOL selection_source_retention(STRING site, STRING host, STRING scope)
+$Restrict vcl_synth
+
+Accepted same-operation public source retention; no private reuse permission.
+
 $Function BOOL selection_guest_public_esi(STRING site, STRING host, STRING scope)
 $Restrict vcl_synth
 

@@ -81,7 +81,7 @@ static int public_seed_capture(VRT_CTX, struct continuation *d) {
     link = &p->public_fills;
     while (*link) {
         struct public_fill_receipt *old = *link;
-        if (old->state && old->deadline <= VTIM_real()) { *link = old->next; free(old); }
+        if (old->state && old->deadline <= VTIM_real()) { *link = old->next; public_fill_receipt_free(old); }
         else link = &old->next;
     }
     r->next = p->public_fills; p->public_fills = r; d->public_seed = s;
@@ -195,6 +195,7 @@ static int public_seed_restart_current(VRT_CTX, struct continuation *d) {
     if (d->public_seed_retried || !g || !d->selection_rules || ctx->req->restarts > UINT_MAX-4 ||
         !delivery_request_restarts(ctx,ctx->req->restarts+4) || !delivery_restore(ctx,d))
         return -2; /* explicit state conflict, never an empty success */
+    source_retention_free(d);
     pthread_mutex_lock(&lock);
     retain_projection = d->projection && d->projection_header && d->source_cookie &&
         d->lookup_variant && !d->source_unstable && public_seed_authority_current(d);
@@ -259,6 +260,7 @@ static int public_seed_restart_current(VRT_CTX, struct continuation *d) {
         d->inline_requested = INLINE_NONE;
     d->inline_declaration_identity = d->inline_requested == INLINE_ORIGINAL_COOKIE
         ? d->public_seed->declaration_identity : 0;
+    if (d->inline_requested && !source_retention_capture(ctx,d)) return -1;
     d->restart = ctx->req->restarts; d->phase = D_SOURCE_PERSONAL_QUEUED;
     VRT_l_req_hash_always_miss(ctx,0); VRT_l_req_hash_ignore_busy(ctx,0);
     VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache public seed state conflict: %s",
@@ -340,6 +342,7 @@ static int public_seed_recv(VRT_CTX, struct continuation *d) {
  * external request flag. A miss is intercepted before any upstream dispatch. */
 VCL_BOOL vmod_public_seed_probe(VRT_CTX, struct vmod_priv *priv) {
     const struct continuation *d = priv->priv;
+    if (inventory_probe_miss(ctx)) return 1;
     return !ctx->req->esi_level && d && d->public_seed && d->public_seed->phase == PS_PROBE &&
         d->public_seed->probe && !strcmp(d->public_seed->probe->url,ctx->http_req->hd[HTTP_HDR_URL].b);
 }
@@ -486,6 +489,9 @@ VCL_INT vmod_public_seed_deliver(VRT_CTX, struct vmod_priv *priv) {
     struct public_seed_context *s = d ? d->public_seed : NULL;
     const char *uri = ctx->http_req->hd[HTTP_HDR_URL].b;
     int current;
+    if (inventory_probe_deliver(ctx) || inventory_fetch_deliver(ctx) || copy_encode_deliver(ctx)) return 0;
+    /* Commit before scp_deliver strips internal publication receipts. */
+    if (!ctx->req->esi_level && source_retention_filling(d)) return source_retention_finish(ctx,d);
     if (!s || ctx->req->esi_level || (s->phase != PS_PROBE && s->phase != PS_FILL && s->phase != PS_BATCH)) return 0;
     if (d->failed || ctx->req->restarts != s->expected_restart ||
         !delivery_header_equals(ctx->http_req,H_Host,d->host) || strcmp(ctx->http_req->hd[HTTP_HDR_METHOD].b,"GET")) return -1;
@@ -546,6 +552,7 @@ VCL_BOOL vmod_public_seed_hit(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STR
     const struct public_fill_receipt *r;
     const struct reuse_scope *owner;
     int valid = 1;
+    if (inventory_probe_hit(ctx) < 0) return 0;
     if (!token) return 1;
     if (!site || !host) return 0;
     pthread_mutex_lock(&lock);
@@ -556,7 +563,7 @@ VCL_BOOL vmod_public_seed_hit(VRT_CTX, VCL_STRING site, VCL_STRING host, VCL_STR
     /* A mixed parent produced while ON cannot freeze expanded private output
      * after OFF. Only positive canonical pure-parent evidence permits reuse.
      * This is a new lookup, not retirement of an already selected response. */
-    if (valid && owner && owner->fragment_cache_disabled && !r->pure_parent) valid = 0;
+    if (valid && owner && owner->fragment_cache_disabled && !r->pure_parent && !r->raw_source) valid = 0;
     pthread_mutex_unlock(&lock);
 #ifdef UC_NATIVE_PRIVATE_REUSE
     /* Expire only this revoked object, never all Vary siblings/the hash head.

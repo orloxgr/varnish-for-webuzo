@@ -29,6 +29,7 @@ struct task {
     char *cookie_variant, *cookie_variant_names; size_t cookie_variant_length;
     struct mutation_execution *mutation;
     struct fields *backend_headers; /* backend PRIV_TASK owns outbound strings */
+    unsigned source_retention_backend; /* Native-only virtual publication; no issuer executed. */
 };
 static void mutation_task_fini(VRT_CTX, struct task *);
 #define BUCKETS 1024
@@ -269,7 +270,12 @@ static void discard_key(uint64_t key) {
 VCL_VOID vmod_discard(VRT_CTX, struct vmod_priv *priv) {
     struct task *task = priv->priv;
     (void)ctx;
-    if (task) { mutation_task_fini(ctx,task); discard_key(task->key); }
+    if (task) {
+        mutation_task_fini(ctx,task);
+        /* A failed publication-only virtual fetch cannot discard the already
+         * captured original visitor's issuer fields. Its TOP still owns them. */
+        if (!task->source_retention_backend) discard_key(task->key);
+    }
 }
 
 VCL_STRING vmod_open(VRT_CTX, struct vmod_priv *priv) {

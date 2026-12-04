@@ -196,7 +196,7 @@ done:
 static int mutation_receipt_verify(const unsigned char key[32], const char *request_proof,
     const char *header, size_t length, struct delivery_mutation_receipt **output) {
     struct delivery_mutation_receipt *receipt = NULL;
-    struct reader reader = {NULL,0,0};
+    struct reader reader = {0};
     char expected[65] = {0}, actual[65] = {0};
     unsigned seen = 0, difference = 0;
     int valid = 0;

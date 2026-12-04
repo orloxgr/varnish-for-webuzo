@@ -76,6 +76,9 @@ static enum vfp_status delivery_snapshot_pull(struct vfp_ctx *vc, struct vfp_ent
     if (d && stream->fragment_url) {
         f = delivery_fragment_named(d,stream->fragment_url);
         if (f && ((f->cache_key && f->cache_ttl) || (f->public_seed && public_seed_source(NULL,d,f)))) { body = f->html; size = f->length; }
+    } else if (source_retention_filling(d)) {
+        const struct delivery_public_parent *parent = d->source_retention->source->parent;
+        if (source_retention_current(d)) { body = parent->body; size = parent->length; }
     } else if (d && d->snapshot_mode && d->public_parent) {
         body = d->public_parent->body; size = d->public_parent->length;
     }
@@ -103,6 +106,8 @@ static const struct vfp delivery_snapshot_source = {
 };
 
 static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
+    int encoded = copy_encode_gethdrs(ctx,backend);
+    if (encoded != -2) return encoded;
     struct vmod_priv *priv = VRT_priv_task_get(ctx,&private_filter_task_token);
     struct handoff *entry;
     struct continuation *d;
@@ -146,6 +151,31 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
             remaining = delivery_fragment_deadline(d,fragment)-ctx->now;
             if (!isfinite(remaining) || remaining < 0) remaining = 0;
             http_PrintfHeader(ctx->http_beresp,"Cache-Control: public, max-age=%.0f",floor(remaining));
+        }
+    } else if (source_retention_filling(d)) {
+        const struct source_retention *s = d->source_retention;
+        const struct delivery_header *header;
+        if (!source_retention_current(d)) failed = 1;
+        else {
+            http_PutResponse(ctx->http_beresp,"HTTP/1.1",200,"OK");
+            for (header = s->source->headers; header; header = header->next) {
+                const char *line = header->line;
+                if (delivery_header_name(line,"Content-Length") || delivery_header_name(line,"Content-Encoding") ||
+                    delivery_header_name(line,"Cache-Control") || delivery_header_name(line,"Surrogate-Control") ||
+                    delivery_header_name(line,"Date") || delivery_header_name(line,"Age")) continue;
+                const char *copy = WS_Copy(ctx->ws,line,-1);
+                if (!copy || ctx->http_beresp->nhd >= ctx->http_beresp->shd) { failed = 1; break; }
+                http_SetHeader(ctx->http_beresp,copy);
+            }
+            remaining = fmax(0,floor(s->deadline-ctx->now));
+            http_PrintfHeader(ctx->http_beresp,"Cache-Control: public, max-age=%.0f",remaining);
+            http_PrintfHeader(ctx->http_beresp,"X-UltraCache-Surrogate-TTL: %.0f",remaining);
+            http_ForceHeader(ctx->http_beresp,HDR("X-UltraCache-Page-Cacheable"),"1");
+            http_ForceHeader(ctx->http_beresp,snapshot_surrogate_control,"ESI/1.0");
+            http_ForceHeader(ctx->http_beresp,HDR("X-SCP-Public-Fill"),s->receipt);
+            http_ForceHeader(ctx->http_beresp,h_recovery,"request-snapshot-v1");
+            http_ForceHeader(ctx->http_beresp,h_request,d->request_id);
+            http_ForceHeader(ctx->http_beresp,h_original,d->url);
         }
     } else if (!d || d->phase != D_RECOVERY || !d->snapshot_mode || !d->public_parent) failed = 1;
     else {
@@ -258,7 +288,9 @@ VCL_BACKEND vmod_delivery_local_backend(VRT_CTX, struct vmod_priv *task_priv, st
     if (!task || !task->key || !module) return NULL;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(task->key); d = entry ? entry->delivery : NULL;
-    if (d && d->phase == D_RECOVERY && d->snapshot_ready && d->public_parent) {
+    if (source_retention_filling(d)) {
+        result = module->backend;
+    } else if (d && d->phase == D_RECOVERY && d->snapshot_ready && d->public_parent) {
         d->snapshot_mode = 1; result = module->backend;
     }
     pthread_mutex_unlock(&lock);
@@ -272,7 +304,7 @@ VCL_BOOL vmod_delivery_local_source(VRT_CTX, struct vmod_priv *priv) {
     if (!task || !task->key) return 0;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(task->key);
-    if (entry && entry->delivery) result = entry->delivery->snapshot_mode;
+    if (entry && entry->delivery) result = source_retention_filling(entry->delivery) || entry->delivery->snapshot_mode;
     pthread_mutex_unlock(&lock);
     return result;
 }
@@ -285,6 +317,8 @@ VCL_BACKEND vmod_public_seed_backend(VRT_CTX, struct vmod_priv *task_priv, struc
     const struct delivery_fragment *f;
     int valid;
     if (!task || !task->key || !module) return NULL;
+    VCL_BACKEND encoded = copy_encode_backend_source(ctx,task,module->backend);
+    if (encoded) return encoded;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(task->key);
     f = entry ? public_seed_named(entry->delivery,ctx->http_bereq->hd[HTTP_HDR_URL].b) : NULL;
@@ -301,6 +335,8 @@ VCL_BOOL vmod_public_seed_response(VRT_CTX) {
     const struct delivery_fragment *f;
     double remaining;
     int valid;
+    if (copy_encode_response(ctx)) return 0;
+    source_retention_response(ctx);
     if (!priv || !priv->priv) return 0;
     pthread_mutex_lock(&lock);
     entry = delivery_entry(*(uint64_t *)priv->priv);

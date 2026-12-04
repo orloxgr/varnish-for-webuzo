@@ -19,6 +19,15 @@ sub scp_public_source_diagnostic {
 
 # Called only inside the adapters' existing authenticated capabilities branch.
 sub scp_selection_negotiate {
+    std.collect(req.http.X-UltraCache-Public-Selection-Source-Retention-Version);
+    if (req.http.X-UltraCache-Public-Selection-Source-Retention-Version &&
+        (req.http.X-UltraCache-Public-Selection-Source-Retention-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Enabled != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Public-Source-Projection-Version != "1" ||
+         req.http.X-UltraCache-Public-Selection-Inline-Version != "1")) {
+        return (synth(400,"Invalid source retention declaration"));
+    }
     std.collect(req.http.X-UltraCache-Public-Selection-Guest-Version);
     std.collect(req.http.X-UltraCache-Public-Selection-Guest-Policy);
     std.collect(req.http.X-UltraCache-Public-Selection-Version);
@@ -119,6 +128,7 @@ sub scp_selection_negotiate {
 }
 
 sub scp_selection_capabilities {
+    unset resp.http.X-UltraCache-VCL-Public-Selection-Source-Retention-Version;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Enabled;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version;
     if (req.http.X-SCP-Profile == "ultracache" && resp.status == 200 &&
@@ -146,6 +156,9 @@ sub scp_selection_capabilities {
         }
         if (cookie_handoff.selection_inline_cookie(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version = "1";
+        }
+        if (cookie_handoff.selection_source_retention(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+            set resp.http.X-UltraCache-VCL-Public-Selection-Source-Retention-Version = "1";
         }
         if (cookie_handoff.selection_guest_public_esi(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
             set resp.http.X-UltraCache-VCL-Guest-Public-ESI-Version = "1";

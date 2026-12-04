@@ -425,7 +425,7 @@ int delivery_fragment_batch_parse_scoped(const char *token, size_t length,
     }
     b = calloc(1,sizeof(*b));
     if (!b) goto done;
-    r = (struct reader){(char *)decoded,decoded_length,0};
+    r = (struct reader){(char *)decoded,decoded_length,0,(const char *)decoded};
     if (!take(&r,'{')) goto done;
     for (;;) {
         struct text key, text;

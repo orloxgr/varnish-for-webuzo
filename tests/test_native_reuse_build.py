@@ -56,6 +56,17 @@ class NativeReuseBuildReceipt(unittest.TestCase):
             b,include,private,header=self.fixture(Path(folder))
             (private/'cache_objhead.h').write_bytes(header+b'changed')
             with self.assertRaisesRegex(RuntimeError,'differs from verified source'):b.native_reuse_source(include)
+    def test_worker_interpreter_requires_its_verified_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            b,include,private,header=self.fixture(Path(folder))
+            raw=b'qualified-worker-interpreter';path=private/'vcc_interface.h';path.write_bytes(raw)
+            receipt=private/'engine.json';record=json.loads(receipt.read_text())
+            record['workerInterpreterHeader']=dict(sha256=hashlib.sha256(raw).hexdigest())
+            receipt.write_text(json.dumps(record))
+            self.assertEqual(b.native_reuse_source(include)[6],raw)
+            path.write_bytes(raw+b'changed')
+            with self.assertRaisesRegex(RuntimeError,'worker interpreter differs from verified source'):
+                b.native_reuse_source(include)
     def test_real_packaged_interface_has_independent_upstream_git_blob_provenance(self):
         root=Path(__file__).resolve().parents[1]/'shared/native/engine'
         records=list(root.glob('*/engine.json'));self.assertTrue(records)
@@ -73,5 +84,11 @@ class NativeReuseBuildReceipt(unittest.TestCase):
             self.assertEqual(hashlib.sha256((path.parent/'cache_transport.h').read_bytes()).hexdigest(),r['transportHeader']['sha256'])
             transport=(path.parent/'cache_transport.h').read_bytes()
             self.assertEqual(hashlib.sha1(b'blob '+str(len(transport)).encode()+b'\0'+transport).hexdigest(),r['transportHeader']['upstreamGitBlob'])
+            if 'workerInterpreterHeader' in r:
+                interpreter=(path.parent/'vcc_interface.h').read_bytes();receipt=r['workerInterpreterHeader']
+                self.assertEqual(hashlib.sha256(interpreter).hexdigest(),receipt['sha256'])
+                self.assertEqual(hashlib.sha1(b'blob '+str(len(interpreter)).encode()+b'\0'+interpreter).hexdigest(),receipt['upstreamGitBlob'])
+                self.assertIn('/'+r['revision']+'/',receipt['sourceUrl'])
+                self.assertIn(b'SPDX-License-Identifier: BSD-2-Clause',interpreter)
 
 if __name__=='__main__':unittest.main()

@@ -243,7 +243,11 @@ sub scp_ultracache_public_fragment_response {
     # The application verifies its signed endpoint before emitting this existing
     # public fragment contract. A query or client/scratch header alone is no proof.
     # Keep native HTTP freshness (including Age/Date); never restart the TTL.
-    if (bereq.http.X-SCP-Query ~ "(^|&)ultracache_esi=[^&]+(?:&|$)" &&
+    # Fragment caching OFF can pass before scp_recv materializes its query
+    # scratch field. The actual endpoint URL plus the same application approval
+    # still identifies public bytes; PASS continues to forbid shared storage.
+    if ((bereq.http.X-SCP-Query ~ "(^|&)ultracache_esi=[^&]+(?:&|$)" ||
+        (!bereq.http.X-SCP-Query && bereq.url ~ "^[^?]*[?](?:[^&]*&)*ultracache_esi=[^&]+(?:&|$)")) &&
         bereq.http.X-ESI-Private-Request != "1" &&
         beresp.status == 200 && beresp.http.Content-Type ~ "(?i)^text/html(?:;|$)" &&
         beresp.http.X-UltraCache-ESI-Scope == "public" &&

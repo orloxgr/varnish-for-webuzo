@@ -30,5 +30,10 @@
     "sourceSha256": "241443cc812df75bda208afc7b4cb769b7b3ee4a14f5a51bf2beab43ef9530d9",
     "upstreamGitBlob": "cf51b745b22154e8636a60e73fc1cd3ef279c8e5",
     "sourceUrl": "https://raw.githubusercontent.com/varnish/varnish/ffd36e9db9a1ec2bf6637deda180a87d40a13d0f/bin/vinyld/cache/cache_req.c"
+  },
+  "workerInterpreterHeader": {
+    "sha256": "25735a93b1ba884a15ebf7208ee57d0677ad37616546127a0c9b8cabdc5a933f",
+    "upstreamGitBlob": "85d55bc53e4572fbd0cc9de520747fd08e64fce9",
+    "sourceUrl": "https://raw.githubusercontent.com/varnish/varnish/ffd36e9db9a1ec2bf6637deda180a87d40a13d0f/include/vcc_interface.h"
   }
 }

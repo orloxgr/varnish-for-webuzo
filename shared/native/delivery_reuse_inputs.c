@@ -104,6 +104,7 @@ static int reuse_reader(const char *json, size_t length, struct reader *reader) 
     if (!reader->buffer) return 0;
     if (length) memcpy(reader->buffer,json,length);
     reader->buffer[length] = 0; reader->length = length; reader->offset = 0;
+    reader->original = json;
     return 1;
 }
 int delivery_reuse_inputs_parse(const char *json, size_t length, struct delivery_reuse_inputs **output) {

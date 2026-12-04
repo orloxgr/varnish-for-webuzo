@@ -7,7 +7,7 @@
 #include <string.h>
 #include <stdint.h>
 
-struct reader { char *buffer; size_t length, offset; };
+struct reader { char *buffer; size_t length, offset; const char *original; };
 struct text { const char *data; size_t length; };
 
 void delivery_free_fragments(struct delivery_fragment *f) {
@@ -503,6 +503,7 @@ int delivery_cookie_envelope_parse(const char *body, size_t length,
 
 #include "delivery_selection.c"
 #include "delivery_reuse_inputs.c"
+#include "delivery_source_manifest.c"
 #include "delivery_mutation_wire.c"
 #include "delivery_public_projection_wire.c"
 #include "delivery_reuse_wire.c"

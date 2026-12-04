@@ -1,6 +1,8 @@
 # Shared core policy. GPL-3.0-or-later.
 
 sub scp_init {
+    unset req.http.X-UltraCache-Delivery-Source-Retention-Version;
+    unset req.http.X-UltraCache-VCL-Public-Selection-Source-Retention-Version;
     cookie_handoff.request_storage_ingress();
     unset req.http.X-UltraCache-Delivery-Inline-Selection-Version;
     unset req.http.X-UltraCache-Delivery-Personal-Version;
@@ -266,6 +268,9 @@ sub scp_hit {
     if (req.http.X-SCP-Profile == "ultracache") { call scp_ultracache_hit; }
 }
 sub scp_backend_fetch {
+    unset bereq.http.X-UltraCache-Delivery-Source-Retention-Version;
+    unset bereq.http.X-UltraCache-Public-Selection-Source-Retention-Version;
+    unset bereq.http.X-UltraCache-VCL-Public-Selection-Source-Retention-Version;
     unset bereq.http.X-UltraCache-Public-Selection-Inline-Cookie-Version;
     unset bereq.http.X-UltraCache-Private-Coverage-Proof;
     unset bereq.http.X-UltraCache-Private-Coverage-Result;
@@ -491,6 +496,8 @@ sub scp_backend_response {
     call scp_response_variants;
 }
 sub scp_deliver {
+    unset resp.http.X-UltraCache-Delivery-Source-Retention-Version;
+    unset resp.http.X-UltraCache-Public-Selection-Source-Retention-Version;
     call scp_public_seed_deliver;
     call scp_fragment_deliver;
     if (cookie_handoff.guest_shared_pending() && !cookie_handoff.guest_result()) {

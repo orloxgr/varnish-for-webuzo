@@ -3,6 +3,7 @@
 #define UC_DELIVERY_ENVELOPE_H
 #include <stddef.h>
 #include <stdint.h>
+#include "delivery_source_manifest.h"
 
 struct delivery_fragment {
     struct delivery_fragment *next;
@@ -74,7 +75,10 @@ struct delivery_public_selection {
     struct delivery_fragment *public_includes; /* literal retained URL/occurrence coverage */
     char *public_fragment_ticket;
     struct delivery_fragment *public_fragments;
+    struct delivery_source_manifest *source_manifest; /* separately negotiated pure-source metadata */
+    unsigned source_manifest_declined; /* optional refusal never erases original body */
 };
+int delivery_selection_source_manifest_status(const struct delivery_public_selection *);
 int delivery_public_fragments_parse(const char *, size_t, struct delivery_fragment **);
 enum delivery_projected_role {
     DELIVERY_PROJECTED_PERSONAL, DELIVERY_PROJECTED_PARENT, DELIVERY_PROJECTED_RESOLVER
@@ -104,6 +108,13 @@ int delivery_selection_parse_diagnostic(const char *body, size_t length,
 int delivery_public_source_parse_diagnostic(const char *body, size_t length,
     const char *request_id, const char *source_url, const char *policy, const char *wordpress_policy,
     struct delivery_public_selection **selection, const char **reason);
+int delivery_public_source_parse_manifest_diagnostic(const char *, size_t,
+    const char *, const char *, const char *, const char *,
+    struct delivery_public_selection **, const char **, unsigned);
+int delivery_projected_selection_parse_manifest_diagnostic(const char *, size_t,
+    const char *, const char *, const char *, const char *, enum delivery_projected_role,
+    struct delivery_public_selection **, struct delivery_private_document **,
+    struct delivery_public_projection **, const char **, unsigned);
 int delivery_projected_selection_parse_diagnostic(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     enum delivery_projected_role role, struct delivery_public_selection **selection,
@@ -128,11 +139,26 @@ int delivery_inline_selection_parse_extended(const char *body, size_t length,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
     struct delivery_private_document **document, const char **reason, unsigned public_esi);
+int delivery_inline_selection_parse_manifest(const char *, size_t,
+    const char *, const char *, const char *, const char *, const char *, const char *, const char *,
+    struct delivery_public_selection **, struct delivery_public_selection **,
+    struct delivery_private_document **, const char **, unsigned, unsigned);
 int delivery_personal_selection_parse(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **selected, struct delivery_public_selection **guest,
     struct delivery_private_document **document, const char **reason, unsigned public_esi);
+int delivery_personal_selection_parse_retained(const char *body, size_t length,
+    const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
+    const char *guest_policy, const char *epoch, const char *scope,
+    struct delivery_public_selection **selected, struct delivery_public_selection **guest,
+    struct delivery_private_document **document, const char **reason, unsigned public_esi,
+    struct delivery_public_selection **source, unsigned source_retention);
+int delivery_personal_selection_parse_manifest(const char *, size_t,
+    const char *, const char *, const char *, const char *, const char *, const char *, const char *,
+    struct delivery_public_selection **, struct delivery_public_selection **,
+    struct delivery_private_document **, const char **, unsigned,
+    struct delivery_public_selection **, unsigned, unsigned);
 
 void delivery_selection_free(struct delivery_public_selection *selection);
 /* Ordered action TAB kind TAB literal-name LF, from the effective resolver. */

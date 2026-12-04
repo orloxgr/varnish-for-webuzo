@@ -100,6 +100,7 @@ static const struct vmod_priv_methods request_stash_methods = {
 VCL_VOID vmod_request_storage_ingress(VRT_CTX) {
     struct vmod_priv *priv;
     unsigned capacity;
+    if (inventory_probe_ingress(ctx) || inventory_fetch_active(ctx)) return;
     if (!ctx->req || ctx->req->esi_level || ctx->req->restarts) return;
     priv = VRT_priv_task_get(ctx,&request_stash_task_token);
     if (priv && priv->priv) return;
@@ -293,6 +294,7 @@ VCL_BOOL vmod_request_query(VRT_CTX) {
     return row && request_field_attach(ctx->http_req,HDR("X-SCP-Query"),row->query);
 }
 VCL_BOOL vmod_request_key_restore(VRT_CTX) {
+    if (inventory_probe_ingress(ctx) || inventory_fetch_active(ctx)) return 0;
     const struct request_url_fields *row = request_url_fields(ctx,ctx->http_req->hd[HTTP_HDR_URL].b);
     return row && row->key && request_field_attach(ctx->http_req,HDR("X-SCP-Key-URL"),row->key);
 }

@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "source": "independent Python hashlib/struct oracle; synthetic metadata framing, not authentication or source approval",
+  "vectors": [
+    {
+      "name": "empty",
+      "sourceGeneration": "a813fa9c7eac83d1085b8724533de493a32fd3de8cc3f62dac6e70759e79a89b",
+      "locator": "eyJ2ZXJzaW9uIjoyLCJnZW5lcmF0aW9uIjoiYTgxM2ZhOWM3ZWFjODNkMTA4NWI4NzI0NTMzZGU0OTNhMzJmZDNkZThjYzNmNjJkYWM2ZTcwNzU5ZTc5YTg5YiJ9.3dc399ae2424ec709a66bb83e2901134626228d306a5ea2f130c9fcb78ecaa85",
+      "expected": {
+        "version": 1,
+        "sourceGeneration": "a813fa9c7eac83d1085b8724533de493a32fd3de8cc3f62dac6e70759e79a89b",
+        "manifestIdentity": "3e50c12c97177ea8acf5a1eac4f8fbdb7e1b6f1c1cb8585a013b018b7dda730b",
+        "rowsDigest": "a76a0060d94fd8123bd03c1e5960f197d352cdf44267a9eac461b81b187c7738",
+        "occurrences": 0,
+        "fragments": []
+      },
+      "rowsFrameHex": "00000022756c74726163616368652d736f757263652d6d616e69666573742d726f77732d763100000000"
+    },
+    {
+      "name": "cart-and-nonce",
+      "sourceGeneration": "5834cb469cace9fdbc144dba7eafc33b5c3710066d44ac463396dfd82676fe33",
+      "locator": "eyJ2ZXJzaW9uIjoyLCJnZW5lcmF0aW9uIjoiNTgzNGNiNDY5Y2FjZTlmZGJjMTQ0ZGJhN2VhZmMzM2I1YzM3MTAwNjZkNDRhYzQ2MzM5NmRmZDgyNjc2ZmUzMyJ9.1669255f07204f41302a9a96d273a90450d72a7b3e1eda2a4a4c9cc49045789f",
+      "expected": {
+        "version": 1,
+        "sourceGeneration": "5834cb469cace9fdbc144dba7eafc33b5c3710066d44ac463396dfd82676fe33",
+        "manifestIdentity": "a2347c488cbe770d61c06f71d6008576e5e1fdf69909bcac980bb0639eb9173e",
+        "rowsDigest": "04e38131ebce5b40806790393f7739c29643fb810e67184ffd930e8943460c29",
+        "occurrences": 3,
+        "fragments": [
+          {
+            "descriptor": "b2ab9b93efc50ef9855a0536176b160e700faa236a08c26d979e70ed03a1d6ad",
+            "url": "/shop/?ultracache_esi=second",
+            "provider": "nonce",
+            "occurrences": 1
+          },
+          {
+            "descriptor": "c48d423ccf2260380021945e2b47aea88ee4f9d4490729101156fdbaa53c3285",
+            "url": "/shop/?ultracache_esi=first",
+            "provider": "native-cart",
+            "occurrences": 2
+          }
+        ]
+      },
+      "rowsFrameHex": "00000022756c74726163616368652d736f757263652d6d616e69666573742d726f77732d76310000000200000040623261623962393365666335306566393835356130353336313736623136306537303066616132333661303863323664393739653730656430336131643661640000001c2f73686f702f3f756c74726163616368655f6573693d7365636f6e64000000056e6f6e6365000000000000000100000040633438643432336363663232363033383030323139343565326234376165613838656534663964343439303732393130313135366664626161353363333238350000001b2f73686f702f3f756c74726163616368655f6573693d66697273740000000b6e61746976652d636172740000000000000002"
+    },
+    {
+      "name": "unicode-and-query",
+      "sourceGeneration": "51df50a02ce5f8369d3850282cc6fe31dfa470cb02f5caca4238b420d8f8aae8",
+      "locator": "eyJ2ZXJzaW9uIjoyLCJnZW5lcmF0aW9uIjoiNTFkZjUwYTAyY2U1ZjgzNjlkMzg1MDI4MmNjNmZlMzFkZmE0NzBjYjAyZjVjYWNhNDIzOGI0MjBkOGY4YWFlOCJ9.234eea180ddec891e55c12ad302a1983fdb10abf111f21f4b60f3dcda746a4db",
+      "expected": {
+        "version": 1,
+        "sourceGeneration": "51df50a02ce5f8369d3850282cc6fe31dfa470cb02f5caca4238b420d8f8aae8",
+        "manifestIdentity": "48b20144234cb7018a96040e71ea3b4ecae8951f4f24024ee8efaf6d6c7718e9",
+        "rowsDigest": "a7cb87592cafe6bb2a5d7f0b50fb329fc699e24c351fa1f88593c396062050bb",
+        "occurrences": 2,
+        "fragments": [
+          {
+            "descriptor": "e9bf6dfafc47c20574d26f1bfdfd0e2667f78e4710bdce72e97d7f77b7ecb853",
+            "url": "/shop/%CE%B1?ultracache_esi=signed%2Bvalue&literal=a+b",
+            "provider": "provider-Ελλάδα",
+            "occurrences": 2
+          }
+        ]
+      },
+      "rowsFrameHex": "00000022756c74726163616368652d736f757263652d6d616e69666573742d726f77732d7631000000010000004065396266366466616663343763323035373464323666316266646664306532363637663738653437313062646365373265393764376637376237656362383533000000362f73686f702f2543452542313f756c74726163616368655f6573693d7369676e656425324276616c7565266c69746572616c3d612b620000001570726f76696465722dce95cebbcebbceacceb4ceb10000000000000002"
+    },
+    {
+      "name": "u64-occurrences",
+      "sourceGeneration": "0d7c78e4ea0e25a9674e2aea3c0073fb3961d378ba07e63fab7d9fd7dc5cd600",
+      "locator": "eyJ2ZXJzaW9uIjoyLCJnZW5lcmF0aW9uIjoiMGQ3Yzc4ZTRlYTBlMjVhOTY3NGUyYWVhM2MwMDczZmIzOTYxZDM3OGJhMDdlNjNmYWI3ZDlmZDdkYzVjZDYwMCJ9.cd986588deefcec13dd002938ba19a551bd45ef7b3fd9173c7782bb1e2b2691e",
+      "expected": {
+        "version": 1,
+        "sourceGeneration": "0d7c78e4ea0e25a9674e2aea3c0073fb3961d378ba07e63fab7d9fd7dc5cd600",
+        "manifestIdentity": "7a79e4fc8994dfed0cddbcb9800b9db46b1cd05d5284dcd6c3fd2acee179e6d4",
+        "rowsDigest": "2e6954237b30984ae8b87fb2831de57b913bbd1a0ea7bf53bae1bd7f084478ee",
+        "occurrences": 4294967299,
+        "fragments": [
+          {
+            "descriptor": "a56c78ce55af114cb4c8fe624ceb7496e8705eecb1cbf310f9b9b2533392c78b",
+            "url": "/private",
+            "provider": "provider",
+            "occurrences": 4294967299
+          }
+        ]
+      },
+      "rowsFrameHex": "00000022756c74726163616368652d736f757263652d6d616e69666573742d726f77732d7631000000010000004061353663373863653535616631313463623463386665363234636562373439366538373035656563623163626633313066396239623235333333393263373862000000082f707269766174650000000870726f76696465720000000100000003"
+    }
+  ]
+}
