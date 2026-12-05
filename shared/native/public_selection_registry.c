@@ -734,6 +734,7 @@ VCL_INT vmod_selection_begin(VRT_CTX, struct vmod_priv *priv,
     if (restore_guest) g->disabled = 0;
     if (reselect) {
         close_owner(&d->association);
+        delivery_source_analysis_reset(ctx,d);
         free(d->target); d->target = NULL;
         free(d->manifest); d->manifest = NULL;
         free(d->lookup_variant); d->lookup_variant = NULL;

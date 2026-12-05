@@ -11,6 +11,10 @@ destination files matched the previous shared
 baseline before transfer; panel routing, service ownership and installation
 remain Webuzo-specific.
 
+A subsequent narrow ownership fix from `02c1368` is applied to this baseline's
+two native lifecycle files, as detailed below. It does not import the later
+projected artifact/runtime batches.
+
 ## Available negotiated behavior
 
 [Same-operation source retention](source-retention.md) can retain an approved
@@ -61,9 +65,9 @@ remains explicitly negotiated; no global feature advertisement is enabled.
 
 ## Original complete-source body admission
 
-The original-body protocol is transferred atomically from `7b8ac01`, including
-its preceding `91d8f06` wire contract. All 130 common shared files match that
-exact committed source. Webuzo installation, routing and service ownership stay
+The original-body protocol was transferred atomically from `7b8ac01`, including
+its preceding `91d8f06` wire contract. All 130 common shared files matched that
+exact committed source during its qualification. Webuzo installation, routing and service ownership stay
 panel-specific. Forthcoming projected fast-reuse design is outside this batch.
 
 A genuine live prepare may propose a cacheable subset of its original private
@@ -212,3 +216,24 @@ counted as qualification. Installed module bytes and service states/PIDs matched
 before and after. Evidence was exported and verified, all owned test resources
 were removed, and the disposable VM was returned to its original OFF state.
 No push, release, production deployment or global feature activation occurred.
+
+## Publication reselection ownership
+
+The original-body baseline also retained its source frame, inventory, COPY and
+pending analysis when a verified publication conflict reselected a new request
+ID. The old frame's delivery identity could then reject the new prepare. The
+narrow correction follows Hestia `02c1368`: detach the old association, release
+and null the seven existing analysis owners, clear their negotiation flags, and
+then use the existing reselection path. Normal finalization calls the same
+helper. Cookie, URL, session inputs, conditionals and the one-reselection history
+are preserved; no stored object is purged or granted new authority.
+
+Two portable ownership checks passed locally, including compiled execution of
+the actual teardown body against the current continuation layout. They verify
+detach-before-reset-before-new-ID order, release-once/null behavior, idempotent
+cleanup and preservation of original visitor state. The upstream harness was
+adapted to this baseline's value-only destructor signature and C99 syntax, with
+warnings still treated as errors. Initial missing-helper and compiler failures
+were retained privately. These are ownership checks, not a native ABI build or
+an actual Webuzo upgrade qualification. No VM, service, panel or live changes
+were made for this correction.

@@ -465,19 +465,27 @@ static const struct delivery_fragment *delivery_fragment_named(const struct cont
     return NULL;
 }
 
+/* Detach the association before releasing its source-analysis lease. A verified
+ * publication reselection owns a new request/publication, never the old frame,
+ * COPY, native pins or pending artifact. Keep the actual visitor and retry
+ * history on the continuation; no stored object is purged or re-attested. */
+static void delivery_source_analysis_reset(VRT_CTX, struct continuation *d) {
+    d->inventory_worker = ctx->req->wrk;
+    delivery_inventory_free(d->public_inventory); d->public_inventory = NULL;
+    inventory_manifest_free(d->inventory_manifest); d->inventory_manifest = NULL;
+    inventory_fetch_results_free(d->inventory_results); d->inventory_results = NULL;
+    delivery_copy_state_free(d->copy_state); d->copy_state = NULL;
+    delivery_script_projection_free(d->script_projection_pending); d->script_projection_pending = NULL;
+    delivery_source_frame_free(d->source_frame); d->source_frame = NULL;
+    source_body_free(d->source_body); d->source_body = NULL;
+    d->source_frame_version = d->script_projection_present = d->script_source_complete = 0;
+}
 static void delivery_fini(VRT_CTX, void *value) {
     struct continuation *d = value;
     unsigned i;
     /* The table lock excludes an aborting backend filter before freeing d. */
     close_owner(&d->association);
-    d->inventory_worker = ctx->req->wrk;
-    delivery_inventory_free(d->public_inventory);
-    inventory_manifest_free(d->inventory_manifest);
-    inventory_fetch_results_free(d->inventory_results);
-    delivery_copy_state_free(d->copy_state);
-    delivery_script_projection_free(d->script_projection_pending);
-    delivery_source_frame_free(d->source_frame);
-    source_body_free(d->source_body);
+    delivery_source_analysis_reset(ctx,d);
     source_retention_free(d);
     public_seed_free(d);
     delivery_reuse_release(ctx,d->reuse_plan);

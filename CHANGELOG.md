@@ -7,6 +7,9 @@ work mentioned in an earlier entry. For current behavior and installation, see
 
 ## Unreleased
 
+- Release abandoned source-analysis ownership before verified publication
+  reselection creates its new request ID. Preserve the original visitor inputs
+  and reselection history; share the same teardown with normal finalization.
 - Catch up the committed shared native/VCL implementation through Hestia
   `7b8ac01`, including negotiated retention of approved raw public parents
   during the original inline response, without another application render.
