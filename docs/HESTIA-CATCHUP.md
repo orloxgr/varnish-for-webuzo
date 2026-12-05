@@ -237,3 +237,22 @@ warnings still treated as errors. Initial missing-helper and compiler failures
 were retained privately. These are ownership checks, not a native ABI build or
 an actual Webuzo upgrade qualification. No VM, service, panel or live changes
 were made for this correction.
+
+## Ticket-only publication discovery
+
+Hestia `f42f1c8` identified a nullable publication variant also present here:
+an authenticated public-fragment ticket can be remembered without an input
+recipe. Source discovery previously dereferenced that absent recipe after
+matching the publication and native policy. The focused guard skips recipe
+discovery for that entry, retains its public authority, and keeps searching
+later entries. It does not purge the publication or introduce another retry.
+
+The production discovery function and actual publication layout were compiled
+locally with warnings treated as errors. Two scenarios passed: ticket-only
+input and a ticket followed by a mismatched then matching recipe. They verify
+that the ticket remains present, the matching recipe is selected and the
+shorter publication/parent deadline still applies. The portable harness uses
+C99 and explicit zero initialization, preserving the upstream assertions.
+The two existing reselection ownership checks also passed. These checks do
+not establish a new complete VMOD build or Webuzo HTTP/application lifecycle
+qualification. No VM, panel, service or live installation was changed.

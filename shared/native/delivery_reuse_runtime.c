@@ -76,7 +76,9 @@ static void delivery_reuse_source_discovery(VRT_CTX, struct continuation *d,
         guest_input_publications_prune(&owner->guest_inputs[i],ctx->now);
         for (p = owner->guest_inputs[i]; p; p = p->next) {
             double deadline;
-            if (!*p->source_manifest || strcmp(p->source_manifest,d->reuse_publication) ||
+            /* Ticket-only publications carry public authority, not an input
+             * recipe. Retain them and continue looking for recipe evidence. */
+            if (!p->recipe || !*p->source_manifest || strcmp(p->source_manifest,d->reuse_publication) ||
                 strcmp(p->native_policy,scope->native_policy) ||
                 p->recipe->occurrences != d->occurrences) continue;
             deadline = p->deadline < d->public_deadline ? p->deadline : d->public_deadline;

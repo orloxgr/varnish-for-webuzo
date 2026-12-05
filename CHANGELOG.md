@@ -5,6 +5,16 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## 0.13.42 — 2026-12-05
+
+- Prevent a native NULL dereference when source-input discovery encounters a
+  valid public-fragment ticket with no input recipe. Retain that publication
+  and continue looking for a matching recipe, preserving authority and expiry.
+- Align the focused correction with Hestia `f42f1c8`. Two compiled production-
+  function scenarios cover ticket-only and mixed ticket/recipe publications,
+  including the existing shortest-deadline behavior. This is local function
+  validation, not a new complete VMOD build or Webuzo HTTP qualification.
+
 ## 0.13.41 — 2026-12-05
 
 - Release abandoned source-analysis ownership before verified publication
