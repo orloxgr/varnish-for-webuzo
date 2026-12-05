@@ -89,7 +89,7 @@ static int delivery_reuse_schedule(VRT_CTX, struct vmod_priv *priv, struct conti
     char *header;
     (void)priv;
     static const char prefix[] = "/__ultracache-native/reuse-v1/";
-    if (!d->reuse_candidate || d->reuse_done || d->public_deadline <= ctx->now ||
+    if (d->source_frame || !d->reuse_candidate || d->reuse_done || d->public_deadline <= ctx->now ||
         ctx->req->restarts > UINT_MAX-2 || ctx->req->max_restarts > UINT_MAX-2 ||
         !delivery_request_restarts(ctx,ctx->req->max_restarts+2)) return 0;
     header = delivery_reuse_make_finalize(ctx,d);

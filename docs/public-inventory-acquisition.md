@@ -1,11 +1,11 @@
 # Internal public source acquisition
 
-Status: historical acquisition-component qualification. References below to
-dormant callers describe that earlier stage. The current separately negotiated
-source-frame readback and original-order COPY integration is documented in
-[the COPY prototype](expanded-copy-prototype.md). Complete application JavaScript
-projection remains unfinished. Existing genuine private reuse and Basic keep
-their existing paths.
+Status: this document records the internal acquisition primitives and their
+component qualification. The current policy-gated production source readback,
+fresh-prepare integration and original COPY fallback are described in
+[expanded COPY integration](expanded-copy-prototype.md). Acquisition alone adds
+no public VCC entry, global capability, projected private metadata or JavaScript
+projection. Existing legacy private reuse and Basic remain unchanged.
 
 ## Implemented source components
 

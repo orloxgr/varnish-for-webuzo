@@ -14,6 +14,7 @@
 #include "delivery_public_inventory.h"
 #include "delivery_public_view.h"
 #include "delivery_copy_program.h"
+#include "delivery_script_projection.h"
 
 /* Separate top-request eligibility storage does not create a continuation. */
 static const char guest_top_token;
@@ -38,10 +39,15 @@ static void source_frame_bind_locked(struct continuation *, struct task *, struc
 static void source_frame_close_locked(struct task *);
 static void source_frame_capture_locked(struct continuation *, struct task *, int);
 static int source_frame_prepare_version_locked(const struct continuation *, const struct task *);
+static int source_frame_adoption_ready_locked(const struct continuation *);
 static struct delivery_source_frame *source_frame_reply_copy_locked(const struct continuation *, const struct mutation_execution *);
 static int source_frame_json(struct vsb *, const struct delivery_source_frame *);
 static int source_composition_prepare(VRT_CTX, struct continuation *);
 static int source_composition_finish(VRT_CTX, struct continuation *, struct vmod_priv *);
+static int script_projection_current(VRT_CTX, struct continuation *, const struct delivery_copy_state *);
+#ifdef UC_NATIVE_PUBLIC_PROBE
+static int delivery_script_projection_try_bind(VRT_CTX, struct continuation *, struct delivery_script_projection *);
+#endif
 static void delivery_copy_state_free(struct delivery_copy_state *);
 static int delivery_copy_active(VRT_CTX);
 static int copy_encode_active(VRT_CTX);
@@ -311,6 +317,9 @@ struct continuation {
     struct inventory_fetch_result *inventory_results;
     struct delivery_copy_state *copy_state;
     struct delivery_source_frame *source_frame; /* optional exact prepare analysis lease */
+    struct delivery_script_projection *script_projection_pending; /* same actual prepare only */
+    unsigned script_projection_present;
+    unsigned script_source_complete; /* explicit complete source requires projection */
 };
 static int source_retention_capture(VRT_CTX, struct continuation *);
 static int source_retention_current(const struct continuation *);
@@ -445,6 +454,7 @@ static void delivery_fini(VRT_CTX, void *value) {
     inventory_manifest_free(d->inventory_manifest);
     inventory_fetch_results_free(d->inventory_results);
     delivery_copy_state_free(d->copy_state);
+    delivery_script_projection_free(d->script_projection_pending);
     delivery_source_frame_free(d->source_frame);
     source_retention_free(d);
     public_seed_free(d);
@@ -607,6 +617,22 @@ static int delivery_parse(VRT_CTX, struct continuation *d) {
         free(d->body); d->body = NULL; d->length = d->capacity = 0;
         return ok;
     }
+    if (d->source_frame) {
+        char *original = NULL;
+        size_t original_length = 0;
+        unsigned present = 0;
+        int ready;
+        pthread_mutex_lock(&lock); ready = source_frame_adoption_ready_locked(d); pthread_mutex_unlock(&lock);
+        if (!ready || !delivery_script_projection_envelope_split(d->body,d->length,&original,&original_length,
+            &d->script_projection_pending,&present,&d->script_source_complete)) { ok = 0; goto parsed; }
+        d->script_projection_present = present;
+        if (original) {
+            free(d->body); d->body = original; d->length = original_length; d->capacity = original_length+1;
+        }
+        if (d->script_source_complete && !d->script_projection_pending) {
+            d->diagnostic_reason = "complete-script-projection-required"; ok = 0; goto parsed;
+        }
+    }
     if (d->reuse_negotiated && delivery_reuse_envelope_split(d->body,d->length,
         &legacy,&legacy_length,&candidate,&candidate_length)) {
         free(d->body); d->body = legacy; d->length = legacy_length; d->capacity = legacy_length+1;
@@ -614,8 +640,14 @@ static int delivery_parse(VRT_CTX, struct continuation *d) {
     ok = d->selection_entry ? public_selection_parse(ctx,d) :
         delivery_cookie_envelope_parse(d->body,d->length,d->request_id,d->url,
             d->occurrences,(int)d->cookie_delivery,&d->fragments,&d->public_parent,&d->document);
-    if (ok && candidate && !d->document && !d->guest_complete)
+    /* A complete fragment-source declaration cannot escape the binding owner
+     * through the standalone document/compiled-guest delivery branches. */
+    if (ok && d->script_source_complete && (d->document || d->guest_complete)) {
+        d->diagnostic_reason = "complete-script-source-envelope"; ok = 0;
+    }
+    if (ok && candidate && !d->source_frame && !d->document && !d->guest_complete)
         delivery_reuse_candidate_capture(ctx,d,candidate,candidate_length);
+parsed:
     free(candidate);
     free(d->body); d->body = NULL; d->length = d->capacity = 0;
     return ok;
@@ -1970,3 +2002,4 @@ int vmod_delivery_event(VRT_CTX, struct vmod_priv *priv, enum vcl_event_e event)
 #include "delivery_source_frame.c"
 #include "delivery_source_manifest_runtime.c"
 #include "delivery_source_composition.c"
+#include "delivery_script_projection_runtime.c"

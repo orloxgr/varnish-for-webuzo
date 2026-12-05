@@ -1,9 +1,10 @@
 # Shared implementation catchup
 
 The shared native/VCL source is aligned with committed Hestia
-`930b22dd92d9413023fb8a7f344bbabe1bc4c200`, following the previous alignment at
+`322e6501242e789506325466362e2ecbd5459044`, following the previous alignment at
 `f7375bf44314a75ea56e6079496cadc3e2002fe9`. The transfer used exact committed
-Git blobs through `c7cef09`, `1326319` and `930b22d`. Existing
+Git blobs through `c7cef09`, `1326319`, `930b22d` and the atomic parser/binding/
+adoption successors `0084716`, `21ef6b5` and `322e650`. Existing
 destination files matched the previous shared
 baseline before transfer; panel routing, service ownership and installation
 remain Webuzo-specific.
@@ -36,11 +37,12 @@ retain their real zero-decoded-length extents.
 This path requires its explicit JavaScript policy/source-receipt registration.
 Successful genuine reuse and the initial cold inline path keep their existing
 behavior. No global capability or application JavaScript activation was added.
-The future projection grammar is documented in
-[the shared script contract](../shared/SCRIPT-PROJECTION.md); its projection
-parser, derived-unit transport and complete application/native plan integration
-remain unfinished. This is not completed WordPress scheduling or private
-no-PHP qualification.
+The projection grammar is documented in
+[the shared script contract](../shared/SCRIPT-PROJECTION.md). Its native parser,
+actual source/contiguous-origin binding and production prepare-response adoption
+are now integrated. Full WordPress/native coupling, cold inline projection,
+fast projected reuse and complete Delay/async/module coverage remain unfinished.
+This is not completed WordPress scheduling or private no-PHP qualification.
 
 Detailed component scope and upstream evidence are retained in
 [public source inventory](public-inventory-acquisition.md) and
@@ -53,6 +55,23 @@ It binds descriptor/count metadata to the retained original public source;
 invalid optional metadata preserves the ordinary response. The native source
 serializer and original-order fallback are integrated; the application's
 projected-plan caller remains coordinated integration work.
+
+## Negotiated native projection adoption
+
+The native owner exposes integer `scriptProjectionVersion: 1` only on its
+active execution's source-context reply. Explicit
+`scriptSourceFormat: "complete-private-script-source-v1"` rows require a valid
+plan bound to that actual captured frame, visible source spans, accepted private
+rows, contiguous derived origins and final output bytes. Missing, invalid or
+unbound complete plans are refused, including standalone-document bypasses.
+Complete rows cannot fall back to raw original output or a substituted lane.
+An invalid optional legacy projection retains original-order delivery once.
+
+Parser success alone grants no source, output or cache authority. Genuine
+legacy reuse keeps its existing path; new complete-source preparations do not
+publish legacy unprojected whole-page metadata. No global capability or
+application activation was added. A very late source invalidation at VDP init
+can close the connection before HTTP bytes rather than guarantee a 503 response.
 
 Approved public fragments reached through PASS before query scratch exists can
 be recognized from the actual backend URL. The existing signed application,
@@ -98,3 +117,24 @@ exported privately, owned test resources were removed, and the disposable VM
 was returned to its original off state. The six package checks and privacy
 scans passed. This does not qualify a real WordPress JavaScript plan, HTTP/2,
 parallel ESI acquisition or completed application projection.
+
+## Webuzo projection-adoption verification
+
+The final `322e650` parser/binding/adoption batch was transferred atomically
+and rebuilt against the actual installed supported SDK. All 126 common shared
+files match the pinned Hestia source. The upstream acquisition-document header
+now carries the same historical-scope clarification previously added here; its
+unchanged body and replacement header were reviewed before reconciliation.
+
+Forty-nine focused Linux cases passed. These include the prior 38 cases, two
+portable grammar/digest methods, two envelope extraction methods and seven
+production adoption scenarios. The synthetic signed producer verifies valid
+identity/gzip output, invalid optional legacy fallback, and refusal of missing,
+invalid, unbound or standalone-document complete-source plans without another
+renderer invocation. Native control/adoption code was uninstrumented.
+
+Six package tests and privacy/configured Gitleaks passed. Installed module and
+service state were unchanged, evidence was exported privately, owned test
+resources were removed and the disposable VM was returned to OFF. No release,
+global activation or full actual WordPress/native/browser qualification follows
+from these synthetic-producer cases.

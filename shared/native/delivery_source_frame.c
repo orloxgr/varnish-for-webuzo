@@ -144,6 +144,11 @@ static int source_frame_prepare_version_locked(const struct continuation *d, con
     return f && f->phase == SOURCE_FRAME_ACTIVE && f->backend_task == task &&
         f->execution && f->execution == task->mutation && source_frame_registry_current_locked(d);
 }
+static int source_frame_adoption_ready_locked(const struct continuation *d) {
+    const struct delivery_source_frame *f = d ? d->source_frame : NULL;
+    return f && f->phase == SOURCE_FRAME_CAPTURED && d->phase == D_PREPARE && d->sent == 1 &&
+        d->complete && !d->failed && source_frame_registry_current_locked(d);
+}
 static void source_frame_capture_locked(struct continuation *d, struct task *task, int valid) {
     struct delivery_source_frame *f = d ? d->source_frame : NULL;
     if (!f || f->backend_task != task) return;
@@ -282,6 +287,7 @@ static void source_frame_bind_locked(struct continuation *d, struct task *t, str
 static void source_frame_close_locked(struct task *t) { (void)t; }
 static void source_frame_capture_locked(struct continuation *d, struct task *t, int valid) { (void)d; (void)t; (void)valid; }
 static int source_frame_prepare_version_locked(const struct continuation *d, const struct task *t) { (void)d; (void)t; return 0; }
+static int source_frame_adoption_ready_locked(const struct continuation *d) { (void)d; return 0; }
 static struct delivery_source_frame *source_frame_reply_copy_locked(const struct continuation *d, const struct mutation_execution *e) { (void)d; (void)e; return NULL; }
 static int source_frame_json(struct vsb *json, const struct delivery_source_frame *f) { (void)json; (void)f; return 0; }
 #endif

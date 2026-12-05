@@ -2,8 +2,9 @@
 
 Status: partial native integration behind a separately registered application
 policy, without global capability advertisement or a persistent expanded-document
-cache. Source-control readback and original-order COPY have production callers;
-the complete application projection wire/caller is unfinished. This is not
+cache. Source-control readback, original-order COPY and negotiated fresh-prepare
+projection adoption have production callers. The actual complete application
+transport/script/browser qualification remains unfinished. This is not
 completion of Native/Defer/Delay JavaScript projection.
 
 ## Internal program and ownership
@@ -293,7 +294,7 @@ freezes the frame once and binds it to the actual prepare task. An incomplete
 acquired source refuses before prepare/output rather than fetching it again
 through ordinary ESI.
 
-With no JavaScript plan installed, the finalizer builds original-order COPY
+For legacy-safe rows with no JavaScript plan installed, the finalizer builds original-order COPY
 directly from native output extents/include events and exact accepted terminal
 private rows. It retains the frame's policy, occurrence/generation/body hashes,
 native current-source checks and issuer-header order. Identity needs no extra
@@ -301,8 +302,15 @@ fetch; gzip uses the existing owned native encoding stage. The generated VCL
 call is unchanged; its existing delivery VMOD function receives automatic VCL
 private state for that owned backend. No acceptable supported encoding returns
 HTTP 406. Late source invalidation refuses output without another provider run.
-This gives later optional planner refusal an original-order output path; the
-projection response parser and transformed/derived-unit binding are still absent.
+This gives optional planner refusal over legacy-safe rows an original-order
+output path. Explicit complete script-source rows instead require a valid bound
+plan, because raw complete output can duplicate providers or alter the selected
+script lane. The actual owning source-context reply negotiates receiver support
+with integer `scriptProjectionVersion:1`; `scriptSourceFormat` independently
+marks complete rows. Production response adoption, ownership/provenance checks
+and the component qualification are described in
+[the projection contract](../shared/SCRIPT-PROJECTION.md). Actual application/
+native transport and script semantics remain unqualified by synthetic tests.
 
 An uninstrumented full native build exercised this actual control/freeze/bind/
 COPY path with a synthetic signed producer and fragment caching OFF: identity,
@@ -319,7 +327,8 @@ application decoder and of frontend gzip alone.
 This integration covers a selected raw-parent HIT followed by a fresh prepare
 after a genuine reuse miss. The initial cold inline result and successful reuse
 fast path still need separately bound whole-document JavaScript projection.
-The actual WordPress/native transport/decoder/plan path and derived private
-units remain unfinished and unadvertised. A source-frame-only analysis lease
+The actual WordPress/native transport/decoder/plan path and production adoption
+of derived private units remain unfinished and unadvertised. A source-frame-only
+analysis lease
 never changes private cache permission or grants shared admission. Basic has
 neither ESI nor an application dependency.

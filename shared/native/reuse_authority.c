@@ -486,8 +486,10 @@ static int reuse_control_reply(struct task *task, int status, const char *reason
         VSB_printf(json,",\"active\":%s",transaction->active ? "true" : "false");
         if (!transaction->active) reuse_json_field(json,"committedRevision",transaction->completed_revision);
     }
-    if (status == 200 && source_frame && !source_frame_json(json,source_frame)) {
-        VSB_destroy(&json); return 503;
+    if (status == 200 && source_frame) {
+        /* Per-owning-prepare receiver support, not a global JS capability. */
+        VSB_cat(json,",\"scriptProjectionVersion\":1");
+        if (!source_frame_json(json,source_frame)) { VSB_destroy(&json); return 503; }
     }
     VSB_putc(json,'}');
     if (!VSB_finish(json)) {

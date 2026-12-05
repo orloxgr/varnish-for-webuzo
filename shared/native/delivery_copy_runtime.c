@@ -11,6 +11,9 @@ struct delivery_copy_binding {
 };
 struct delivery_copy_state {
     struct delivery_copy_program *program;
+    struct delivery_copy_state *original; /* complete current fallback/authority, never shared */
+    struct delivery_script_projection *projection; /* owned only after successful native binding */
+    char projection_digest[65];
     struct delivery_copy_binding *bindings;
     size_t binding_count;
     struct req *request;
@@ -31,7 +34,8 @@ static void delivery_copy_state_free(struct delivery_copy_state *s) {
     if (!s) return;
     for (i = 0; i < s->binding_count; ++i) delivery_public_view_free(s->bindings[i].view);
     free(s->bindings); free(s->cookie); free(s->raw_encoding); free(s->working_encoding); free(s->encoded_body);
-    delivery_copy_free(s->program); free(s);
+    delivery_copy_free(s->program); delivery_script_projection_free(s->projection);
+    delivery_copy_state_free(s->original); free(s);
 }
 static int delivery_copy_active(VRT_CTX) {
     const struct vmod_priv *priv = VRT_priv_top_get(ctx,&delivery_copy_token);
@@ -113,16 +117,16 @@ static inline int delivery_copy_span(struct continuation *d, size_t unit, size_t
         (s->bindings[unit].view && !copy_range_output(s->bindings[unit].view,offset,length))) return 0;
     return delivery_copy_append(s->program,unit,offset,length,sha256);
 }
-static int delivery_copy_current(VRT_CTX, struct continuation *d) {
-    const struct delivery_copy_state *s = d ? d->copy_state : NULL;
+static int delivery_copy_state_current(VRT_CTX, struct continuation *d, const struct delivery_copy_state *s) {
     char context[65], sha256[65];
     const char *site, *host, *cookie = NULL;
     size_t i;
-    if (!s || d->failed || d->phase != D_DELIVERED || ctx->req->esi_level ||
+    if (!d || !s || d->failed || d->phase != D_DELIVERED || ctx->req->esi_level ||
         !http_GetHdr(ctx->http_req,h_adapter_site,&site) || strcmp(site,d->site) ||
         !http_GetHdr(ctx->http_req,H_Host,&host) || strcmp(host,d->host) ||
         strcmp(ctx->http_req->hd[HTTP_HDR_METHOD].b,"GET") || strcmp(ctx->http_req->hd[HTTP_HDR_URL].b,d->url) ||
-        strcmp(s->policy,s->program->policy) || !delivery_copy_valid(s->program) || s->binding_count != s->program->unit_count ||
+        strcmp(s->policy,s->program->policy) || !delivery_copy_valid(s->program) ||
+        (!s->original && s->binding_count != s->program->unit_count) ||
         !delivery_inventory_manifest_context(ctx,d,context) || strcmp(context,s->program->context)) return 0;
     http_GetHdr(ctx->http_req,H_Cookie,&cookie);
     if (s->installed && (s->request != ctx->req || s->restart != ctx->req->restarts ||
@@ -131,6 +135,7 @@ static int delivery_copy_current(VRT_CTX, struct continuation *d) {
     if (s->gzip_output && (s->installed || s->encoded_complete) &&
         (!s->encoded_complete || !delivery_selection_digest(s->encoded_body,s->encoded_length,sha256) ||
          strcmp(sha256,s->encoded_sha256))) return 0;
+    if (s->original) return script_projection_current(ctx,d,s);
     for (i = 0; i < s->binding_count; ++i) {
         const struct delivery_copy_unit *u = &s->program->units[i];
         const struct delivery_copy_binding *b = &s->bindings[i];
@@ -150,6 +155,9 @@ static int delivery_copy_current(VRT_CTX, struct continuation *d) {
         if (v && !copy_range_output(v,step->offset,step->length)) return 0;
     }
     return 1;
+}
+static int delivery_copy_current(VRT_CTX, struct continuation *d) {
+    return delivery_copy_state_current(ctx,d,d ? d->copy_state : NULL);
 }
 /* Parent document headers remain authoritative. Only real issuer fields from
  * acquired occurrences are appended, in canonical tree order, never COPY order.

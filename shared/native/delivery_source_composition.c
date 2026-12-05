@@ -75,6 +75,14 @@ static int source_composition_finish(VRT_CTX, struct continuation *d, struct vmo
     pthread_mutex_unlock(&lock);
     if (!current || d->phase != D_DELIVERED || !delivery_copy_begin(ctx,d,policy) ||
         !source_composition_original_tree(ctx,d,0) || !delivery_copy_seal(d->copy_state->program)) return -1;
+    if (d->script_projection_pending) {
+        struct delivery_script_projection *pending = d->script_projection_pending;
+        int bound = delivery_script_projection_try_bind(ctx,d,pending);
+        if (!bound) delivery_script_projection_free(pending);
+        d->script_projection_pending = NULL;
+        VSLb(ctx->vsl,SLT_Debug,"uc-script projection=%s",bound ? "accepted" : "declined");
+        if (!bound && d->script_source_complete) return -1;
+    } else if (d->script_projection_present) VSLb(ctx->vsl,SLT_Debug,"uc-script projection=declined");
     installed = delivery_copy_install_negotiated(ctx,d,module ? module->backend : NULL);
     return installed == 1 ? 1 : installed == -406 ? -406 : -1;
 }
