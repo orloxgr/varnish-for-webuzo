@@ -496,6 +496,7 @@ sub scp_backend_response {
     call scp_response_variants;
 }
 sub scp_deliver {
+    unset resp.http.X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version;
     unset resp.http.X-UltraCache-Delivery-Source-Retention-Version;
     unset resp.http.X-UltraCache-Public-Selection-Source-Retention-Version;
     call scp_public_seed_deliver;

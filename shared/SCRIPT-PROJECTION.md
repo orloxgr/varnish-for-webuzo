@@ -127,6 +127,30 @@ ordinary ESI acquisition.
 
 ## Receiver handshake and source representation
 
+Before sending the compound JavaScript registration field, the application makes
+a plain authenticated capabilities request to each endpoint, without declaration
+fields. A successful UltraCache reply advertises
+`X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version: 1` only when
+the native build has the same verified internal interface that enables that
+field's decoder. The probe does not replace an accepted declaration or retire an
+active source frame. Ordinary origin responses cannot supply this metadata.
+
+This static header establishes decoder support only. After validating the normal
+authenticated base capabilities reply, the application may send the compound
+field for exact version `1`, or deliberately use legacy registration when the
+header is absent. A timeout, authentication failure, server error, malformed base
+reply or malformed nonempty version is a transport/protocol failure; it must not
+trigger a blind legacy retry or replace the accepted declaration. A generic
+registration error is not proof of an old decoder.
+
+The static header grants no source ownership, projection or script execution.
+A real native build qualified the plain probe during an active prepare without
+invalidating its declaration/frame, plus authentication/profile/origin-output
+boundaries. A separate build with the same SDK and a deliberately unrecognized
+internal-interface receipt advertised no extension and rejected compound
+registration while preserving ordinary public ESI. This simulated receipt case
+does not qualify another Varnish ABI.
+
 A successful source-context response includes integer `scriptProjectionVersion: 1`
 only alongside the actual owning active source frame. Its original prepare
 execution must still be live, awaiting receipt and exactly bound to the task,

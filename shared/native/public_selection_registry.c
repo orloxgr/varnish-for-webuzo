@@ -141,6 +141,16 @@ VCL_BOOL vmod_selection_backend_features(VRT_CTX, VCL_STRING site, VCL_STRING ho
     available = p && p->backend_features;
     pthread_mutex_unlock(&lock); return available;
 }
+/* Decoder support only, independent of registration/current source authority.
+ * This must match the compile guard on the compound declaration below. */
+VCL_BOOL vmod_selection_javascript_registration_available(VRT_CTX) {
+    (void)ctx;
+#ifdef UC_NATIVE_PUBLIC_PROBE
+    return 1;
+#else
+    return 0;
+#endif
+}
 static int public_policy(const char *s) {
     size_t i;
     if (!s || strlen(s) != 64) return 0;

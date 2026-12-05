@@ -270,6 +270,13 @@ $Restrict vcl_synth
 
 Replay an owned complete private document or pre-rendered private child.
 
+$Function BOOL selection_javascript_registration_available()
+$Restrict vcl_synth
+
+Authenticated capabilities metadata only: this build accepts the versioned
+compound JavaScript registration field. This grants no source frame, prepare
+ownership, projection support or script execution/reuse capability.
+
 $Function STRING selection_epoch()
 
 Registry-lifetime identity including the native build; no visitor data. Changes

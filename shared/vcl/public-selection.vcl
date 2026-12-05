@@ -128,11 +128,15 @@ sub scp_selection_negotiate {
 }
 
 sub scp_selection_capabilities {
+    unset resp.http.X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Source-Retention-Version;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Enabled;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version;
     if (req.http.X-SCP-Profile == "ultracache" && resp.status == 200 &&
         req.http.X-UltraCache-Operation == "capabilities") {
+        if (cookie_handoff.selection_javascript_registration_available()) {
+            set resp.http.X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version = "1";
+        }
         if (req.http.X-SCP-Warm-Projection-Supported == "1") {
             set resp.http.X-UltraCache-VCL-Warm-Projection-Version = "1";
             set resp.http.X-UltraCache-VCL-Warm-Delivery-Version = "1";

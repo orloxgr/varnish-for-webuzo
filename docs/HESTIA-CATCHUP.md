@@ -1,10 +1,11 @@
 # Shared implementation catchup
 
 The shared native/VCL source is aligned with committed Hestia
-`322e6501242e789506325466362e2ecbd5459044`, following the previous alignment at
+`5ce63edb1424573f54bc73360fb2cf55735110cd`, following the previous alignment at
 `f7375bf44314a75ea56e6079496cadc3e2002fe9`. The transfer used exact committed
 Git blobs through `c7cef09`, `1326319`, `930b22d` and the atomic parser/binding/
-adoption successors `0084716`, `21ef6b5` and `322e650`. Existing
+adoption successors `0084716`, `21ef6b5`, `322e650` and the static decoder
+metadata batch `5ce63ed`. Existing
 destination files matched the previous shared
 baseline before transfer; panel routing, service ownership and installation
 remain Webuzo-specific.
@@ -73,6 +74,14 @@ publish legacy unprojected whole-page metadata. No global capability or
 application activation was added. A very late source invalidation at VDP init
 can close the connection before HTTP bytes rather than guarantee a 503 response.
 
+Static `X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version: 1`
+metadata reports that the native build accepts the compound registration field.
+It is supplied only by authenticated successful UltraCache capability probes
+and uses the same compile guard as the parser. A plain probe does not replace
+an active declaration. Ordinary origin output cannot forge this field. This
+decoder metadata grants no source frame or execution permission; actual
+`scriptProjectionVersion: 1` remains specific to the active owning execution.
+
 Approved public fragments reached through PASS before query scratch exists can
 be recognized from the actual backend URL. The existing signed application,
 status, type, scope and private-request checks still apply; this does not enable
@@ -138,3 +147,17 @@ service state were unchanged, evidence was exported privately, owned test
 resources were removed and the disposable VM was returned to OFF. No release,
 global activation or full actual WordPress/native/browser qualification follows
 from these synthetic-producer cases.
+
+## Webuzo registration-decoder verification
+
+The final `5ce63ed` metadata batch rebuilt against the installed supported SDK.
+Twelve targeted Linux methods passed: the two static capability/control cases,
+six build-receipt checks, identity/gzip source composition and two Basic cases.
+The active-prepare probe preserved the existing compound declaration and bound
+frame. Auth/profile checks and removal of forged origin metadata passed. Six
+package tests and privacy/configured Gitleaks also passed.
+
+Installed module/service state was unchanged; private evidence was exported,
+owned test resources were removed and the disposable VM was returned to OFF.
+This registration-decoder batch does not implement projected fast reuse, which
+remains separate from decoder support and the per-execution receiver handshake.
