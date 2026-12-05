@@ -123,8 +123,8 @@ static int reuse_skip_value(struct reader *r) {
 done:
     free(stack); return valid;
 }
-int delivery_reuse_envelope_split(const char *body, size_t length, char **legacy,
-    size_t *legacy_length, char **candidate, size_t *candidate_length) {
+static int delivery_optional_envelope_split(const char *body, size_t length, char **legacy,
+    size_t *legacy_length, char **candidate, size_t *candidate_length, const char *member) {
     struct reader r;
     struct reuse_frame wire = {NULL,0,0};
     size_t fields = 0, candidates = 0;
@@ -142,7 +142,7 @@ int delivery_reuse_envelope_split(const char *body, size_t length, char **legacy
         whitespace(&r); value = r.offset;
         if (!reuse_skip_value(&r)) goto done;
         end = r.offset;
-        if (equal(key,"reuseCandidate")) {
+        if (equal(key,member)) {
             ++candidates;
             free(*candidate); *candidate = NULL; *candidate_length = 0;
             if (candidates == 1) {
@@ -165,11 +165,15 @@ done:
     if (!valid) { free(*candidate); *candidate = NULL; *candidate_length = 0; }
     return valid;
 }
+int delivery_reuse_envelope_split(const char *body, size_t length, char **legacy,
+    size_t *legacy_length, char **candidate, size_t *candidate_length) {
+    return delivery_optional_envelope_split(body,length,legacy,legacy_length,candidate,candidate_length,"reuseCandidate");
+}
 void delivery_reuse_candidate_free(struct delivery_reuse_candidate *candidate) {
     if (!candidate) return;
     delivery_reuse_recipe_free(candidate->recipe); free(candidate);
 }
-int delivery_reuse_candidate_parse(const char *body, size_t length, uint64_t occurrences,
+static int reuse_candidate_parse(const char *body, size_t length, const uint64_t *occurrences,
     struct delivery_reuse_candidate **out) {
     struct reader r;
     struct delivery_reuse_candidate *candidate;
@@ -200,7 +204,7 @@ int delivery_reuse_candidate_parse(const char *body, size_t length, uint64_t occ
         } else if (bit == 8) {
             size_t start;
             whitespace(&r); start = r.offset;
-            if (!reuse_skip_value(&r) || !delivery_reuse_recipe_parse(body+start,r.offset-start,occurrences,&candidate->recipe)) goto done;
+            if (!reuse_skip_value(&r) || !reuse_recipe_read(body+start,r.offset-start,occurrences,&candidate->recipe)) goto done;
         } else {
             if (!string(&r,&value) || !reuse_hex64(value)) goto done;
             memcpy(bit == 2 ? candidate->request_id : bit == 4 ? candidate->challenge : candidate->input_evidence,value.data,64);
@@ -213,6 +217,10 @@ int delivery_reuse_candidate_parse(const char *body, size_t length, uint64_t occ
     *out = candidate; candidate = NULL; valid = 1;
 done:
     free(r.buffer); delivery_reuse_candidate_free(candidate); return valid;
+}
+int delivery_reuse_candidate_parse(const char *body, size_t length, uint64_t occurrences,
+    struct delivery_reuse_candidate **out) {
+    return reuse_candidate_parse(body,length,&occurrences,out);
 }
 static void reuse_finalize_fields(const struct delivery_reuse_finalize_context *c, const char *fields[12]) {
     fields[0] = c->page.site_id; fields[1] = c->page.canonical_host; fields[2] = c->page.scope;

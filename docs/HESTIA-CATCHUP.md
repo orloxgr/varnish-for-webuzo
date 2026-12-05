@@ -1,11 +1,12 @@
 # Shared implementation catchup
 
 The shared native/VCL source is aligned with committed Hestia
-`5ce63edb1424573f54bc73360fb2cf55735110cd`, following the previous alignment at
+`7b8ac01ed862620d58756a55c16c99f55b8a619a`, following the previous alignment at
 `f7375bf44314a75ea56e6079496cadc3e2002fe9`. The transfer used exact committed
 Git blobs through `c7cef09`, `1326319`, `930b22d` and the atomic parser/binding/
 adoption successors `0084716`, `21ef6b5`, `322e650` and the static decoder
-metadata batch `5ce63ed`. Existing
+metadata batch `5ce63ed`, then the original-body wire/runtime batch
+`91d8f06` / `7b8ac01`. Existing
 destination files matched the previous shared
 baseline before transfer; panel routing, service ownership and installation
 remain Webuzo-specific.
@@ -41,8 +42,9 @@ behavior. No global capability or application JavaScript activation was added.
 The projection grammar is documented in
 [the shared script contract](../shared/SCRIPT-PROJECTION.md). Its native parser,
 actual source/contiguous-origin binding and production prepare-response adoption
-are now integrated. Full WordPress/native coupling, cold inline projection,
-fast projected reuse and complete Delay/async/module coverage remain unfinished.
+are now integrated. The coordinated application/native original-body coupling
+is described below. Cold inline projection, fast projected reuse and complete
+Delay/async/module coverage remain unfinished.
 This is not completed WordPress scheduling or private no-PHP qualification.
 
 Detailed component scope and upstream evidence are retained in
@@ -54,8 +56,32 @@ Source-manifest metadata has its own native receipt authority, separate from a
 private reuse recipe. This covers source analysis when fragment storage is OFF.
 It binds descriptor/count metadata to the retained original public source;
 invalid optional metadata preserves the ordinary response. The native source
-serializer and original-order fallback are integrated; the application's
-projected-plan caller remains coordinated integration work.
+serializer and original-order fallback are integrated. Application projection
+remains explicitly negotiated; no global feature advertisement is enabled.
+
+## Original complete-source body admission
+
+The original-body protocol is transferred atomically from `7b8ac01`, including
+its preceding `91d8f06` wire contract. All 130 common shared files match that
+exact committed source. Webuzo installation, routing and service ownership stay
+panel-specific. Forthcoming projected fast-reuse design is outside this batch.
+
+A genuine live prepare may propose a cacheable subset of its original private
+bodies. Native code binds the proposal to the actual captured source and seals
+the projection before persistence. The existing authenticated finalizer retains
+the same execution, provider generation, identity, namespace and natural
+lifetime checks. The original byte length and SHA-256 must match before each
+native object admission. Private bytes never enter shared public objects or
+the application's metadata journal. This purpose grants no legacy whole-page
+reuse and does not invent a cookie-work closure; every visit keeps its actual
+prepare and cookie issuer. See the [body contract](../shared/SOURCE-BODY-ADMISSION.md).
+
+The coordinated application owner separately reported a successful actual
+WordPress/WooCommerce/native run using application `3f980f71` and native
+`7b8ac01`: two owners with two visits each, four real SQL/CAS finalizers,
+two repeated private-object hits without repeated providers, browser script
+execution and valid nonces. This is upstream coupling evidence, not a Webuzo
+production deployment or a completed projected whole-page HIT.
 
 ## Negotiated native projection adoption
 
@@ -161,3 +187,28 @@ Installed module/service state was unchanged; private evidence was exported,
 owned test resources were removed and the disposable VM was returned to OFF.
 This registration-decoder batch does not implement projected fast reuse, which
 remains separate from decoder support and the per-execution receiver handshake.
+
+## Webuzo original-body admission verification
+
+The final `7b8ac01` shared source built against the installed supported SDK in
+an isolated output directory. Twenty-four focused Linux methods passed in
+twelve cycles of two methods: body grammar/wrappers, six original-body runtime
+scenarios, two legacy full-reuse scenarios, two Basic scenarios, two static
+registration checks, four projection-adoption scenarios and six build-receipt
+checks. The runtime scenarios cover owner separation and repeated body lookup,
+wrong body hash or length, an active writer, gzip and a genuine empty body.
+Each fresh prepare retains its cookie issuer. These use a synthetic signed
+application and do not claim a new real WordPress/browser qualification here.
+
+The first runtime pair used the upstream test adapter's synthetic credential
+and correctly received unauthorized private lookups. Only the test fixture was
+adapted to Webuzo's existing synthetic site credential and matching derived
+identity key. The native source remained unchanged; failed and successful
+results were retained privately. All 24 final methods ran without skips.
+
+Six package tests and privacy/configured Gitleaks passed. Two optional external
+artifact tests lacked explicit private inputs and were skipped, so they are not
+counted as qualification. Installed module bytes and service states/PIDs matched
+before and after. Evidence was exported and verified, all owned test resources
+were removed, and the disposable VM was returned to its original OFF state.
+No push, release, production deployment or global feature activation occurred.

@@ -96,7 +96,7 @@ int delivery_fragment_admission_parse(const char *body, size_t length,
         seen |= bit;
         if (bit == 1) { if (!number(&r,&version) || version != 1) goto done; }
         else if (bit == 2) { if (!number(&r,&value->cookie_valid_until) || !value->cookie_valid_until) goto done; }
-        else if (!reuse_metadata_fragments(&r,body,&rows)) goto done;
+        else if (!reuse_metadata_fragments(&r,body,&rows,0)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }

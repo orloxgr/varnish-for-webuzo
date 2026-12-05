@@ -136,7 +136,7 @@ static int reuse_metadata_authority(struct reader *r, struct delivery_reuse_admi
         if (!take(r,',')) return 0;
     }
 }
-static int reuse_metadata_fragments(struct reader *r, const char *body, struct delivery_reuse_record *record) {
+static int reuse_metadata_fragments(struct reader *r, const char *body, struct delivery_reuse_record *record, int body_only) {
     if (!take(r,'[')) return 0;
     if (take(r,']')) return 1;
     for (;;) {
@@ -159,6 +159,8 @@ static int reuse_metadata_fragments(struct reader *r, const char *body, struct d
             else if (equal(key,"authority")) bit = 32;
             else if (equal(key,"inputs")) bit = 64;
             else if (equal(key,"inputBinding")) bit = 128;
+            else if (body_only && equal(key,"bodySha256")) bit = 256;
+            else if (body_only && equal(key,"byteLength")) bit = 512;
             else return 0;
             if (seen & bit) return 0;
             seen |= bit;
@@ -182,6 +184,11 @@ static int reuse_metadata_fragments(struct reader *r, const char *body, struct d
                 if (delivery_reuse_inputs_parse(body+begin,length,&f->inputs) != DELIVERY_REUSE_INPUT_OK ||
                     !(f->inputs_json = malloc(length+1))) return 0;
                 memcpy(f->inputs_json,body+begin,length); f->inputs_json[length] = 0;
+            } else if (bit == 256) {
+                if (!string(r,&value) || !reuse_hex64(value)) return 0;
+                memcpy(f->source_body_sha256,value.data,64);
+            } else if (bit == 512) {
+                if (!number(r,&f->source_byte_length) || f->source_byte_length > SIZE_MAX) return 0;
             } else {
                 if (!string(r,&value) || !reuse_hex64(value)) return 0;
                 memcpy(f->input_binding,value.data,64);
@@ -189,7 +196,7 @@ static int reuse_metadata_fragments(struct reader *r, const char *body, struct d
             if (take(r,'}')) break;
             if (!take(r,',')) return 0;
         }
-        if (seen != 63 && seen != 255) return 0;
+        if (body_only ? (seen != 831 && seen != 1023) : (seen != 63 && seen != 255)) return 0;
         f->wire_length = r->offset-start;
         f->wire = malloc(f->wire_length+1);
         if (!f->wire) return 0;
@@ -198,7 +205,7 @@ static int reuse_metadata_fragments(struct reader *r, const char *body, struct d
         if (!take(r,',')) return 0;
     }
 }
-static int reuse_metadata_admission(struct reader *r, const char *body, struct delivery_reuse_record *record) {
+static int reuse_metadata_admission(struct reader *r, const char *body, struct delivery_reuse_record *record, int body_only) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -211,6 +218,7 @@ static int reuse_metadata_admission(struct reader *r, const char *body, struct d
         else if (equal(key,"fragments")) bit = 8;
         else return 0;
         if (seen & bit) return 0;
+        if (body_only && bit == 4) return 0;
         seen |= bit;
         if (bit == 1) {
             if (!string(r,&value) || !reuse_hex64(value)) return 0;
@@ -233,13 +241,13 @@ static int reuse_metadata_admission(struct reader *r, const char *body, struct d
                 if (!take(r,',')) return 0;
             }
             if (work != 3) return 0;
-        } else if (!reuse_metadata_fragments(r,body,record)) return 0;
+        } else if (!reuse_metadata_fragments(r,body,record,body_only)) return 0;
         if (take(r,'}')) break;
         if (!take(r,',')) return 0;
     }
-    return seen == 15;
+    return seen == (body_only ? 11u : 15u);
 }
-static int reuse_metadata_reuse(struct reader *r, const char *body, struct delivery_reuse_record *record) {
+static int reuse_metadata_reuse(struct reader *r, const char *body, struct delivery_reuse_record *record, int body_only) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -263,13 +271,13 @@ static int reuse_metadata_reuse(struct reader *r, const char *body, struct deliv
             record->recipe_json = malloc(record->recipe_length+1);
             if (!record->recipe_json) return 0;
             memcpy(record->recipe_json,body+start,record->recipe_length); record->recipe_json[record->recipe_length] = 0;
-        } else if (!reuse_metadata_admission(r,body,record)) return 0;
+        } else if (!reuse_metadata_admission(r,body,record,body_only)) return 0;
         if (take(r,'}')) break;
         if (!take(r,',')) return 0;
     }
     return seen == 15;
 }
-int delivery_reuse_record_parse(const char *body, size_t length, struct delivery_reuse_record **out) {
+static int reuse_record_parse_purpose(const char *body, size_t length, struct delivery_reuse_record **out, int body_only) {
     struct reader r;
     struct delivery_reuse_record *record;
     struct delivery_reuse_admitted_fragment *f, *other;
@@ -297,7 +305,7 @@ int delivery_reuse_record_parse(const char *body, size_t length, struct delivery
         if (seen & bit) goto done;
         seen |= bit;
         if (bit == 1) { uint64_t version; if (!number(&r,&version) || version != 1) goto done; }
-        else if (bit == 8) { if (!reuse_metadata_reuse(&r,body,record)) goto done; }
+        else if (bit == 8) { if (!reuse_metadata_reuse(&r,body,record,body_only)) goto done; }
         else {
             if (!string(&r,&value) || strlen(value.data) != value.length ||
                 (bit == 2 ? !mutation_visible(value.data) : !delivery_relative(value.data))) goto done;
@@ -308,7 +316,7 @@ int delivery_reuse_record_parse(const char *body, size_t length, struct delivery
         if (!take(&r,',')) goto done;
     }
     whitespace(&r);
-    if (seen != 15 || r.offset != length || record->valid_until > record->cookie_valid_until) goto done;
+    if (seen != 15 || r.offset != length || (!body_only && record->valid_until > record->cookie_valid_until)) goto done;
     /* Expected count comes from the complete canonical recipe, not the metadata
      * rows (which intentionally have no HTML or repeated occurrence counts). */
     if (!reuse_recipe_read(record->recipe_json,record->recipe_length,NULL,&record->recipe)) goto done;
@@ -338,6 +346,9 @@ int delivery_reuse_record_parse(const char *body, size_t length, struct delivery
     *out = record; record = NULL; valid = 1;
 done:
     free(r.buffer); delivery_reuse_record_free(record); return valid;
+}
+int delivery_reuse_record_parse(const char *body, size_t length, struct delivery_reuse_record **out) {
+    return reuse_record_parse_purpose(body,length,out,0);
 }
 int delivery_reuse_metadata_key(const struct delivery_reuse_context *context, const char *binding, char key[65]) {
     struct reuse_frame frame = {NULL,0,0};

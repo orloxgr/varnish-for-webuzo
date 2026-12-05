@@ -63,12 +63,12 @@ static int source_composition_original_tree(VRT_CTX, struct continuation *d, siz
 /* This is the original-order fallback for an acquired source, including no JS
  * plan yet. It never schedules a second origin/ESI parse or shares the expanded
  * private document. A later plan must bind these same units and current frame. */
-static int source_composition_finish(VRT_CTX, struct continuation *d, struct vmod_priv *vcl_priv) {
+static int source_composition_seal(VRT_CTX, struct continuation *d) {
     const struct delivery_source_frame *frame = d ? d->source_frame : NULL;
-    const struct delivery_snapshot_vcl *module = vcl_priv ? vcl_priv->priv : NULL;
-    int current, installed;
+    int current;
     char policy[65];
     if (!frame) return 0;
+    if (d->copy_state) return delivery_copy_current(ctx,d) ? 1 : -1;
     pthread_mutex_lock(&lock);
     current = frame->phase == SOURCE_FRAME_CAPTURED && source_frame_registry_current_locked(d);
     memcpy(policy,frame->javascript_policy,65);
@@ -83,10 +83,17 @@ static int source_composition_finish(VRT_CTX, struct continuation *d, struct vmo
         VSLb(ctx->vsl,SLT_Debug,"uc-script projection=%s",bound ? "accepted" : "declined");
         if (!bound && d->script_source_complete) return -1;
     } else if (d->script_projection_present) VSLb(ctx->vsl,SLT_Debug,"uc-script projection=declined");
+    return 1;
+}
+static int source_composition_finish(VRT_CTX, struct continuation *d, struct vmod_priv *vcl_priv) {
+    const struct delivery_snapshot_vcl *module = vcl_priv ? vcl_priv->priv : NULL;
+    int sealed = source_composition_seal(ctx,d), installed;
+    if (sealed <= 0) return sealed;
     installed = delivery_copy_install_negotiated(ctx,d,module ? module->backend : NULL);
     return installed == 1 ? 1 : installed == -406 ? -406 : -1;
 }
 #else
 static int source_composition_prepare(VRT_CTX, struct continuation *d) { (void)ctx; (void)d; return 0; }
+static inline int source_composition_seal(VRT_CTX, struct continuation *d) { (void)ctx; (void)d; return 0; }
 static int source_composition_finish(VRT_CTX, struct continuation *d, struct vmod_priv *p) { (void)ctx; (void)d; (void)p; return 0; }
 #endif

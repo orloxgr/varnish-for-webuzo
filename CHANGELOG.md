@@ -8,12 +8,12 @@ work mentioned in an earlier entry. For current behavior and installation, see
 ## Unreleased
 
 - Catch up the committed shared native/VCL implementation through Hestia
-  `5ce63ed`, including negotiated retention of approved raw public parents
+  `7b8ac01`, including negotiated retention of approved raw public parents
   during the original inline response, without another application render.
 - Integrate prepare-bound source readback and original-order native COPY after
   a genuine private reuse miss under a separately registered JavaScript policy.
   Preserve actual gzip-stored sources and negotiated identity/gzip output.
-  Full application JavaScript projection remains unfinished; see
+  Projected whole-page fast reuse remains unfinished; see
   [catchup scope](docs/HESTIA-CATCHUP.md).
 - Parse and bind negotiated script projections to actual acquired sources and
   accepted private rows before native adoption. Complete script-source bodies
@@ -21,6 +21,10 @@ work mentioned in an earlier entry. For current behavior and installation, see
 - Report static support for compound JavaScript registration on authenticated
   UltraCache capability probes, without changing active declarations or granting
   per-execution projection authority. Strip forged origin response metadata.
+- Admit eligible original complete private-source bodies through the same native
+  object owner and authenticated application finalizer. Preserve original body
+  hashes, lengths, namespaces and provider lifetimes; keep each visit's prepare
+  and cookie issuer. This does not enable projected whole-page fast reuse.
 - Carry source-manifest metadata independently of private reuse when fragment
   storage is OFF. Invalid optional metadata leaves the original response intact.
 - Recognize an already approved public fragment from its actual backend URL

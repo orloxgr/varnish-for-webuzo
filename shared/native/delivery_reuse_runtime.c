@@ -89,7 +89,8 @@ static int delivery_reuse_schedule(VRT_CTX, struct vmod_priv *priv, struct conti
     char *header;
     (void)priv;
     static const char prefix[] = "/__ultracache-native/reuse-v1/";
-    if (d->source_frame || !d->reuse_candidate || d->reuse_done || d->public_deadline <= ctx->now ||
+    if ((d->source_frame && !source_body_candidate(d)) ||
+        (!d->reuse_candidate && !source_body_candidate(d)) || d->reuse_done || d->public_deadline <= ctx->now ||
         ctx->req->restarts > UINT_MAX-2 || ctx->req->max_restarts > UINT_MAX-2 ||
         !delivery_request_restarts(ctx,ctx->req->max_restarts+2)) return 0;
     header = delivery_reuse_make_finalize(ctx,d);
@@ -171,13 +172,13 @@ static int delivery_reuse_record_current_reason(const struct continuation *d, co
     if (!record) return delivery_reuse_record_reject(reason,"record-unavailable");
     if (record->valid_until <= now) return delivery_reuse_record_reject(reason,"record-expired");
     if (d->public_deadline <= now) return delivery_reuse_record_reject(reason,"parent-expired");
-    if (record->recipe->occurrences != d->occurrences) return delivery_reuse_record_reject(reason,"occurrence-mismatch");
+    if (record->recipe->occurrences != source_body_occurrences(d)) return delivery_reuse_record_reject(reason,"occurrence-mismatch");
     if (strcmp(record->binding,d->reuse_binding)) return delivery_reuse_record_reject(reason,"input-binding-mismatch");
     if (strcmp(record->recipe->digest,d->reuse_recipe)) return delivery_reuse_record_reject(reason,"recipe-mismatch");
     fields[0] = d->site; fields[1] = d->host; fields[2] = scope->scope; fields[3] = public_registry_epoch;
     fields[4] = scope->incarnation; fields[5] = scope->revision; fields[6] = scope->native_policy;
     fields[7] = scope->wordpress_policy; fields[8] = scope->policy; fields[9] = d->reuse_publication;
-    fields[10] = d->reuse_representation; fields[11] = d->reuse_recipe;
+    fields[10] = source_body_representation(d); fields[11] = d->reuse_recipe;
     for (i = 0; i < 9; ++i)
         if (strcmp(record->context[i],fields[i])) return delivery_reuse_record_reject(reason,context_reasons[i]);
     /* A fresh producer/finalizer must belong to its exact selected publication.
@@ -219,6 +220,7 @@ static int delivery_reuse_record_current(const struct continuation *d, const str
     return delivery_reuse_record_current_reason(d,record,scope,original,NULL);
 }
 static int delivery_reuse_finish(VRT_CTX, struct continuation *d) {
+    if (source_body_candidate(d)) return source_body_finish(ctx,d);
     struct delivery_reuse_record *record = NULL;
     struct delivery_reuse_pin wire = {0};
     struct reuse_scope *scope;
@@ -409,6 +411,7 @@ static int delivery_reuse_observer_current(const struct continuation *d) {
     if (d->failed || d->reuse_failed || !d->reuse_finalize_header ||
         d->public_deadline <= now || !delivery_reuse_current_scope(d)) return 0;
     for (fragment = d->fragments; fragment; fragment = fragment->next)
+        if (!source_body_candidate(d) || source_body_selected(d,fragment))
         if (delivery_fragment_deadline(d,fragment) <= now) return 0;
     return 1;
 }
@@ -481,6 +484,7 @@ VCL_BOOL vmod_delivery_reuse_response(VRT_CTX, struct vmod_priv *priv) {
         if (valid) {
             remaining_ttl = fmin((double)ttl,d->public_deadline-ctx->now);
             for (fragment = d->fragments; fragment; fragment = fragment->next) {
+                if (source_body_candidate(d) && !source_body_selected(d,fragment)) continue;
                 if (!fragment->cache_key || !fragment->cache_tags || !fragment->cache_ttl) { valid = 0; break; }
                 remaining_ttl = fmin(remaining_ttl,delivery_fragment_deadline(d,fragment)-ctx->now);
             }

@@ -15,6 +15,7 @@
 #include "delivery_public_view.h"
 #include "delivery_copy_program.h"
 #include "delivery_script_projection.h"
+#include "delivery_source_body_wire.h"
 
 /* Separate top-request eligibility storage does not create a continuation. */
 static const char guest_top_token;
@@ -44,6 +45,24 @@ static struct delivery_source_frame *source_frame_reply_copy_locked(const struct
 static int source_frame_json(struct vsb *, const struct delivery_source_frame *);
 static int source_composition_prepare(VRT_CTX, struct continuation *);
 static int source_composition_finish(VRT_CTX, struct continuation *, struct vmod_priv *);
+static int source_composition_seal(VRT_CTX, struct continuation *);
+struct source_body_admission;
+static void source_body_free(struct source_body_admission *);
+static int source_body_context_json(struct vsb *, const struct continuation *);
+static void source_body_capture(VRT_CTX, struct continuation *, const char *, size_t);
+static const struct delivery_reuse_candidate *source_body_candidate(const struct continuation *);
+static int source_body_current_locked(const struct continuation *);
+static int source_body_selected(const struct continuation *, const struct delivery_fragment *);
+static uint64_t source_body_occurrences(const struct continuation *);
+static const char *source_body_representation(const struct continuation *);
+static int source_body_schedule(VRT_CTX, struct vmod_priv *, struct continuation *);
+static int source_body_finish(VRT_CTX, struct continuation *);
+static int source_body_recv(VRT_CTX, struct continuation *);
+static int source_body_deliver(VRT_CTX, struct continuation *);
+static int source_body_object(VRT_CTX, const struct continuation *);
+static int source_body_resume(VRT_CTX, const struct continuation *);
+static int source_body_return_uri(const struct continuation *, const char *);
+static int source_body_source_owned(const struct continuation *, const char *, const char *);
 static int script_projection_current(VRT_CTX, struct continuation *, const struct delivery_copy_state *);
 #ifdef UC_NATIVE_PUBLIC_PROBE
 static int delivery_script_projection_try_bind(VRT_CTX, struct continuation *, struct delivery_script_projection *);
@@ -195,7 +214,8 @@ enum delivery_phase { D_QUEUED, D_PREPARE, D_RETURN, D_READY,
     D_RECOVERY_QUEUED, D_RECOVERY, D_DELIVERED, D_DOCUMENT, D_DOCUMENT_SENT,
     D_RAW_PASS, D_RAW_DELIVERED, D_CONFLICT, D_RESELECT_QUEUED, D_RESELECT_READY,
     D_FINALIZE_QUEUED, D_FINALIZE, D_FINALIZE_RETURN, D_SOURCE_PERSONAL_QUEUED,
-    D_FRAGMENT_OBJECT, D_FRAGMENT_METADATA, D_FRAGMENT_RETURN, D_FRAGMENT_SENT, D_FAILED };
+    D_FRAGMENT_OBJECT, D_FRAGMENT_METADATA, D_FRAGMENT_RETURN, D_FRAGMENT_SENT,
+    D_SOURCE_BODY_OBJECT, D_FAILED };
 enum public_source_stage { SOURCE_NONE, SOURCE_RESOLVER, SOURCE_CAPTURE, SOURCE_PERSONAL, SOURCE_COMPLETE };
 enum reuse_lookup_result { REUSE_PLAN_MISS, REUSE_PLAN_HIT };
 struct delivery_reuse_plan;
@@ -320,6 +340,7 @@ struct continuation {
     struct delivery_script_projection *script_projection_pending; /* same actual prepare only */
     unsigned script_projection_present;
     unsigned script_source_complete; /* explicit complete source requires projection */
+    struct source_body_admission *source_body;
 };
 static int source_retention_capture(VRT_CTX, struct continuation *);
 static int source_retention_current(const struct continuation *);
@@ -456,6 +477,7 @@ static void delivery_fini(VRT_CTX, void *value) {
     delivery_copy_state_free(d->copy_state);
     delivery_script_projection_free(d->script_projection_pending);
     delivery_source_frame_free(d->source_frame);
+    source_body_free(d->source_body);
     source_retention_free(d);
     public_seed_free(d);
     delivery_reuse_release(ctx,d->reuse_plan);
@@ -540,6 +562,8 @@ static int delivery_source_resolver_update(struct continuation *d, struct delive
 }
 static int delivery_parse(VRT_CTX, struct continuation *d) {
     char *legacy = NULL, *candidate = NULL;
+    char *source_proposal = NULL;
+    size_t source_proposal_length = 0;
     size_t legacy_length = 0, candidate_length = 0;
     int ok;
     if (d->fragment_batch) {
@@ -623,6 +647,10 @@ static int delivery_parse(VRT_CTX, struct continuation *d) {
         unsigned present = 0;
         int ready;
         pthread_mutex_lock(&lock); ready = source_frame_adoption_ready_locked(d); pthread_mutex_unlock(&lock);
+        if (!ready || !delivery_source_body_envelope_split(d->body,d->length,&original,&original_length,
+            &source_proposal,&source_proposal_length)) { ok = 0; goto parsed; }
+        free(d->body); d->body = original; d->length = original_length; d->capacity = original_length+1;
+        original = NULL; original_length = 0;
         if (!ready || !delivery_script_projection_envelope_split(d->body,d->length,&original,&original_length,
             &d->script_projection_pending,&present,&d->script_source_complete)) { ok = 0; goto parsed; }
         d->script_projection_present = present;
@@ -647,7 +675,10 @@ static int delivery_parse(VRT_CTX, struct continuation *d) {
     }
     if (ok && candidate && !d->source_frame && !d->document && !d->guest_complete)
         delivery_reuse_candidate_capture(ctx,d,candidate,candidate_length);
+    if (ok && source_proposal && d->script_source_complete && !d->document && !d->guest_complete)
+        source_body_capture(ctx,d,source_proposal,source_proposal_length);
 parsed:
+    free(source_proposal);
     free(candidate);
     free(d->body); d->body = NULL; d->length = d->capacity = 0;
     return ok;
@@ -915,6 +946,7 @@ VCL_INT vmod_delivery_recv(VRT_CTX, struct vmod_priv *priv) {
     if (encoding) return encoding;
     if (inventory_probe_ingress(ctx) || inventory_fetch_active(ctx)) return 0;
     if (!d) return 0;
+    if (!ctx->req->esi_level && d->phase == D_SOURCE_BODY_OBJECT) return source_body_recv(ctx,d);
     if (!ctx->req->esi_level && d->source_retention && d->source_retention->phase == 3 &&
         !source_retention_resume(ctx,d)) return -1;
     if (!ctx->req->esi_level && d->public_seed && d->public_seed->phase > PS_IDLE && d->public_seed->phase < PS_DONE) {
@@ -1040,6 +1072,7 @@ VCL_BOOL vmod_delivery_resume_authorized(VRT_CTX, struct vmod_priv *priv, VCL_ST
             !strcmp(ctx->http_req->hd[HTTP_HDR_METHOD].b,"GET");
     }
     if (d->fragment_batch) return d->site && !strcmp(d->site,site) && fragment_dispatch_owner(ctx,d);
+    if (d->phase == D_SOURCE_BODY_OBJECT) return !strcmp(d->site,site) && source_body_resume(ctx,d);
     if (!http_GetHdr(ctx->http_req,H_Host,&host)) return 0;
     url = ctx->http_req->hd[HTTP_HDR_URL].b;
     method = ctx->http_req->hd[HTTP_HDR_METHOD].b;
@@ -1057,7 +1090,7 @@ VCL_BOOL vmod_delivery_resume_authorized(VRT_CTX, struct vmod_priv *priv, VCL_ST
         d->site && !strcmp(d->site,site) && host && !strcmp(d->host,host) &&
         url && (!strcmp(d->url,url) ||
             (d->phase == D_FINALIZE_RETURN &&
-            d->reuse_metadata_uri && !strcmp(d->reuse_metadata_uri,url)));
+            ((d->reuse_metadata_uri && !strcmp(d->reuse_metadata_uri,url)) || source_body_return_uri(d,url))));
     pthread_mutex_unlock(&lock);
     return valid;
 }
@@ -1610,6 +1643,7 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, struct vmod_priv 
         return 0;
     }
     if (d && d->phase == D_FINALIZE) return delivery_reuse_finish(ctx,d);
+    if (d && d->phase == D_SOURCE_BODY_OBJECT) return source_body_deliver(ctx,d);
     if (!d) {
         struct handoff *entry;
         const struct guest_request *g = guest_context(ctx);
@@ -1821,7 +1855,11 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, struct vmod_priv 
          * on an ordinary parent HIT; do not defer admission to another visit. */
         if (d->phase == D_RECOVERY) d->phase = D_READY;
         /* Before the first ESI child runs, append authentic provider headers. */
-        if (d->phase == D_READY && !d->reuse_done && delivery_reuse_schedule(ctx,priv,d)) return 1;
+        if (d->phase == D_READY) {
+            int admission = source_body_schedule(ctx,priv,d);
+            if (admission) return admission;
+        }
+        if (d->phase == D_READY && !d->source_frame && !d->reuse_done && delivery_reuse_schedule(ctx,priv,d)) return 1;
         if (!delivery_append_cookies(ctx,d)) { d->phase = D_FAILED; return -1; }
         d->phase = D_DELIVERED;
         {
@@ -2003,3 +2041,4 @@ int vmod_delivery_event(VRT_CTX, struct vmod_priv *priv, enum vcl_event_e event)
 #include "delivery_source_manifest_runtime.c"
 #include "delivery_source_composition.c"
 #include "delivery_script_projection_runtime.c"
+#include "delivery_source_body_runtime.c"

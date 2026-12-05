@@ -114,6 +114,7 @@ static int fragment_source_owned(const struct continuation *d, const char *url, 
 
 VCL_BOOL vmod_fragment_object(VRT_CTX, struct vmod_priv *priv) {
     const struct continuation *d = priv->priv;
+    if (source_body_resume(ctx,d)) return 1;
     const struct delivery_fragment *current = d && d->phase == D_FRAGMENT_METADATA ? d->fragment_metadata_cursor : d ? d->fragment_cursor : NULL;
     const char *site = NULL, *host = NULL;
     return d && d->fragment_batch && !d->failed &&

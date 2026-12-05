@@ -29,6 +29,8 @@ struct delivery_reuse_admitted_fragment {
     size_t identity_tag_count;
     unsigned anonymous; /* UID0 identity; tags may fence content, never a visitor map */
     struct delivery_reuse_authority *authority;
+    char source_body_sha256[65]; /* body-only grant, never legacy metadata */
+    uint64_t source_byte_length;
 };
 struct delivery_reuse_record {
     char *request_id, *original_url;
