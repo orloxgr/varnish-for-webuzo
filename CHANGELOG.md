@@ -5,7 +5,7 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
-## Unreleased
+## 0.13.41 — 2026-12-05
 
 - Release abandoned source-analysis ownership before verified publication
   reselection creates its new request ID. Preserve the original visitor inputs
@@ -45,6 +45,14 @@ work mentioned in an earlier entry. For current behavior and installation, see
   ordinary cache behavior for static diagnostic canaries.
 - Add root maintenance for the optional parallel ESI build and its two native
   compatibility scenarios, with matching installed engine/SDK and saved choices.
+
+Validation: the shared catchup through `7b8ac01` was built and exercised against
+the installed supported Webuzo SDK in isolated native tests. The later narrow
+publication-reselection correction has two passing local ownership checks,
+including compiled execution of the production teardown body; it has not been
+runtime-qualified in Webuzo. See [qualification scope](docs/HESTIA-CATCHUP.md).
+No live installation or global JavaScript feature activation accompanies this
+release. Projected whole-page fast reuse is not included.
 
 ## 0.13.40 — 2026-12-02
 
