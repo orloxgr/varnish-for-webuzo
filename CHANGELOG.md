@@ -11,7 +11,8 @@ work mentioned in an earlier entry. For current behavior and installation, see
   when it exactly matches the caller-bound original request. Preserve full URL
   identity through standalone, inline and personal selection; PHP still owns
   signature and active-claim authorization. Adapted from Hestia `78520a1`.
-  See [comparison validation scope](docs/signed-comparison-context.md).
+  The frozen Webuzo source passed a complete SDK module build and six Linux
+  parser methods. See [comparison validation scope](docs/signed-comparison-context.md).
 
 ## 0.13.42 — 2026-12-05
 

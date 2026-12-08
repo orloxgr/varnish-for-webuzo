@@ -17,8 +17,9 @@ projected artifact/runtime batches.
 
 The later focused comparison-context parser delta from `78520a1` is also
 adapted separately, without importing that commit's complete shared baseline.
-Its URL helpers passed local compiled function checks; the complete parser and
-native HTTP qualification remain separate. See
+Its URL helpers passed local compiled function checks. The exact frozen Webuzo
+source then passed a complete SDK module build and six parser methods in the
+coordinated Linux lab; Webuzo HTTP qualification remains separate. See
 [comparison context scope](signed-comparison-context.md).
 
 ## Available negotiated behavior

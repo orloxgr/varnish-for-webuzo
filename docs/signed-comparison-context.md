@@ -35,14 +35,28 @@ the 8192-byte boundary, and refusal of missing, foreign, duplicate, malformed
 or noncanonical context, extra child arguments and private/out-of-scope URLs.
 Opaque token structure is distinct from PHP signature/active-claim authority.
 
-The full portable parser regression is included. Its local execution remains
-blocked: the unchanged baseline already fails with the installed compiler's
-warning diagnostics and missing `zlib.h`. Production flags were not weakened.
-Function checks do not prove JSON field binding, exact HTML coverage, a complete
-VMOD build or Webuzo HTTP/application behavior. No Webuzo VM or live service
-was started or modified for this adaptation.
+The initial local full-parser attempt was blocked in both the unchanged baseline
+and candidate by compiler warning diagnostics and missing `zlib.h`. Production
+flags were not weakened. The two URL-helper checks remain separate evidence.
 
-The upstream owner separately reports six Linux parser tests and two native
-HTTP scenarios with a synthetic issuer. Those are Hestia results, not a Webuzo
-runtime qualification or successful real PHP-issued WordPress comparison.
-See the [upstream validation boundary](https://github.com/orloxgr/varnish-for-hestia/blob/78520a1368c4b3a7674399f5e61c43fd035e9eb4/docs/signed-comparison-context.md).
+The exact frozen Webuzo source at
+`88f42b39feec20faa9d66f270af9b80baa8d3518` was subsequently transferred to the
+coordinated Linux lab. Its source archive SHA-256 was
+`e10339fe0041f08a303b1a6c220f974b71524a56f4c1dae57cc11537d50a1bfe`.
+All 402 source-file hashes matched the frozen archive in each of three cycles.
+The complete module built against the matching installed SDK, producing SHA-256
+`608afc611f5a928d41e03ddd4572be3d712a2364b4436d25dee6202aa939bf0e`.
+
+Six actual portable-parser methods passed, two per cycle: signed guest context,
+existing guest composition and existing inline selection. The tests cover JSON
+field order, exact original-URL binding, retained HTML/include coverage and the
+existing ordinary/private outcome controls. No tests were skipped, flags
+weakened, headers shimmed or source files overlaid. The evidence archives,
+module bytes, source manifests and passing logs were independently checked
+after export. Shared services were unchanged and owned test resources removed.
+
+This verifies the frozen Webuzo build and parser, not Webuzo HTTP, WordPress or
+browser behavior. Hestia's separate HTTP/application results remain specific to
+its adapter. No Webuzo VM or live installation was changed, and this work did
+not publish a new release. See the
+[upstream validation boundary](https://github.com/orloxgr/varnish-for-hestia/blob/78520a1368c4b3a7674399f5e61c43fd035e9eb4/docs/signed-comparison-context.md).
