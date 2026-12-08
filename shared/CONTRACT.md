@@ -601,6 +601,18 @@ children of a hot guest parent. It fills ordinary public GET objects, with
 request-owned TTL0 replay and invalidation-fenced native admission. Existing
 private/adaptive operations and unnegotiated applications keep their contracts.
 
+Public `guestComposition` includes may carry the compatible application's
+`ultracache_part_measure` comparison selector after the ESI descriptor and
+optional `esi_scope=public`. Native requires one canonical selector, at most
+8192 bytes, with the same opaque value as the caller-bound original URL. A
+comparison parent requires that context on every declared public child; an
+ordinary parent cannot introduce it. Unknown child arguments, duplicate selectors
+and private scope/identity remain invalid. Attribute escaping is decoded only
+for exact retained-body coverage; signed URL bytes remain in include, plan,
+rendered-row and cache identities. The PHP owner verifies the signature, active
+claim and expiration; native structural acceptance is not claim authorization.
+See [native comparison context validation](../docs/signed-comparison-context.md).
+
 Registered non-resolver applications prepare only an eligible actual MISS. Plain
 warm HITs retain zero backend work; parents with private slots retain one bound
 prepare per visit. See `COLD-PUBLIC-SELECTION.md` for lookup keys, scope and

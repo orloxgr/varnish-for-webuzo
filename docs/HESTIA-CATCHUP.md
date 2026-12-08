@@ -15,6 +15,12 @@ A subsequent narrow ownership fix from `02c1368` is applied to this baseline's
 two native lifecycle files, as detailed below. It does not import the later
 projected artifact/runtime batches.
 
+The later focused comparison-context parser delta from `78520a1` is also
+adapted separately, without importing that commit's complete shared baseline.
+Its URL helpers passed local compiled function checks; the complete parser and
+native HTTP qualification remain separate. See
+[comparison context scope](signed-comparison-context.md).
+
 ## Available negotiated behavior
 
 [Same-operation source retention](source-retention.md) can retain an approved

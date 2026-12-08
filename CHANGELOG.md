@@ -5,6 +5,14 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
+## Unreleased
+
+- Accept a canonical signed comparison selector on public guest includes only
+  when it exactly matches the caller-bound original request. Preserve full URL
+  identity through standalone, inline and personal selection; PHP still owns
+  signature and active-claim authorization. Adapted from Hestia `78520a1`.
+  See [comparison validation scope](docs/signed-comparison-context.md).
+
 ## 0.13.42 — 2026-12-05
 
 - Prevent a native NULL dereference when source-input discovery encounters a

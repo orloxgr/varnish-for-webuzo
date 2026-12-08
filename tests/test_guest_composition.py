@@ -39,11 +39,11 @@ class GuestComposition(unittest.TestCase):
 
     tearDownClass = classmethod(InlineSelection.tearDownClass.__func__)
 
-    def parse(self, value, negotiated=True, standalone=False):
+    def parse(self, value, negotiated=True, standalone=False, original_url=URL):
         raw = json.dumps(value).encode()
         source = SelectionPointer(); selected = SelectionPointer(); document = DocumentPointer(); reason = ctypes.c_char_p()
         try:
-            bindings = [b'42',URL.encode(),NATIVE.encode(),WORDPRESS.encode(),GUEST.encode(),EPOCH.encode(),b'/']
+            bindings = [b'42',original_url.encode(),NATIVE.encode(),WORDPRESS.encode(),GUEST.encode(),EPOCH.encode(),b'/']
             if standalone:
                 ok = self.lib.delivery_guest_composition_parse_diagnostic(raw,len(raw),*bindings,ctypes.byref(selected),ctypes.byref(reason))
             else:

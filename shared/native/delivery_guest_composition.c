@@ -2,16 +2,10 @@
  * Included by delivery_selection.c. The authenticated PHP owner verifies the
  * internal token signature and public closure. Native validates wire structure
  * and exact retained-body coverage; an URL never proves public scope itself. */
-static int composition_url(const char *url, const char *scope) {
-    const char *query, *token, *end, *dot;
+/* Structure only. PHP verifies the descriptor and active comparison claim. */
+static int composition_token(const char *token, size_t length) {
+    const char *end = token+length, *dot = memchr(token,'.',length);
     size_t i;
-    if (!delivery_selection_scope_matches(scope,url) || strchr(url,'\\')) return 0;
-    query = strchr(url,'?');
-    if (!query || strncmp(query+1,"ultracache_esi=",15)) return 0;
-    token = query+16; end = strchr(token,'&');
-    if (!end) end = token+strlen(token);
-    if (*end && strcmp(end,"&esi_scope=public")) return 0;
-    dot = memchr(token,'.',(size_t)(end-token));
     if (!dot || dot == token || end-dot != 65) return 0;
     for (i = 0; token+i < dot; ++i)
         if (!isalnum((unsigned char)token[i]) && token[i] != '_' && token[i] != '-') return 0;
@@ -19,7 +13,53 @@ static int composition_url(const char *url, const char *scope) {
         if (!strchr("0123456789abcdef",dot[i])) return 0;
     return 1;
 }
-static int composition_includes(struct reader *r, const char *scope, struct delivery_fragment **output) {
+/* Bind to the caller's original URL, independently of JSON field order.
+ * Never decode or remove signed query bytes, or treat them as authority. */
+static int composition_preview(const char *original_url, const char **value, size_t *length) {
+    static const char name[] = "ultracache_part_measure";
+    const char *p = original_url ? strchr(original_url,'?') : NULL;
+    *value = NULL; *length = 0;
+    if (!original_url) return 0;
+    if (!p) return 1;
+    for (++p; *p;) {
+        const char *end = strchr(p,'&'), *equal_at;
+        size_t key_length;
+        if (!end) end = p+strlen(p);
+        equal_at = memchr(p,'=',(size_t)(end-p));
+        key_length = (size_t)((equal_at ? equal_at : end)-p);
+        if (key_length == sizeof(name)-1 && !memcmp(p,name,sizeof(name)-1)) {
+            if (*value || !equal_at) return 0;
+            *value = equal_at+1; *length = (size_t)(end-*value);
+            if (*length > 8192 || !composition_token(*value,*length)) return 0;
+        }
+        if (!*end) break;
+        p = end+1;
+    }
+    return 1;
+}
+static int composition_url(const char *url, const char *scope, const char *original_url) {
+    static const char public_scope[] = "&esi_scope=public";
+    static const char preview_name[] = "&ultracache_part_measure=";
+    const char *query, *token, *end, *tail, *preview;
+    size_t preview_length;
+    if (!delivery_selection_scope_matches(scope,url) || strchr(url,'\\') ||
+        !composition_preview(original_url,&preview,&preview_length)) return 0;
+    query = strchr(url,'?');
+    if (!query || strncmp(query+1,"ultracache_esi=",15)) return 0;
+    token = query+16; end = strchr(token,'&');
+    if (!end) end = token+strlen(token);
+    if (!composition_token(token,(size_t)(end-token))) return 0;
+    tail = end;
+    if (!strncmp(tail,public_scope,sizeof(public_scope)-1) &&
+        (!tail[sizeof(public_scope)-1] || tail[sizeof(public_scope)-1] == '&'))
+        tail += sizeof(public_scope)-1;
+    if (!*tail) return preview == NULL;
+    if (!preview || strncmp(tail,preview_name,sizeof(preview_name)-1)) return 0;
+    tail += sizeof(preview_name)-1;
+    return strlen(tail) == preview_length && !memcmp(tail,preview,preview_length);
+}
+static int composition_includes(struct reader *r, const char *scope, struct delivery_fragment **output,
+    const char *original_url) {
     if (!take(r,'[') || take(r,']')) return 0;
     for (;;) {
         struct text url = {NULL,0};
@@ -41,7 +81,7 @@ static int composition_includes(struct reader *r, const char *scope, struct deli
             if (take(r,'}')) break;
             if (!take(r,',')) return 0;
         }
-        if (seen != 3 || strlen(url.data) != url.length || !composition_url(url.data,scope)) return 0;
+        if (seen != 3 || strlen(url.data) != url.length || !composition_url(url.data,scope,original_url)) return 0;
         for (previous = *output; previous; previous = previous->next)
             if (!strcmp(previous->url,url.data)) return 0;
         row = calloc(1,sizeof(*row));

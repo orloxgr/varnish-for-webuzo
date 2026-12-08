@@ -598,7 +598,8 @@ static int guest_headers(struct delivery_public_selection *s, const char **reaso
 #include "delivery_guest_composition.c"
 
 static int guest_public_mode(struct reader *r, const char *policy, const char *wordpress_policy,
-    const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **output, const char **reason, unsigned composition) {
+    const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **output, const char **reason,
+    unsigned composition, const char *original_url) {
     struct delivery_public_selection *s = calloc(1,sizeof(*s));
     struct text text;
     unsigned seen = 0;
@@ -652,7 +653,7 @@ static int guest_public_mode(struct reader *r, const char *policy, const char *w
         else if (bit == 64) { if (!guest_token(r,&source_manifest)) goto invalid; }
         else if (bit == 256) { if (!number(r,&count)) goto invalid; }
         else if (bit == 512) { if (!public_parent(r,&s->parent)) { selection_reject(reason,"guest-parent-grammar"); goto invalid; } }
-        else if (bit == 16384) { if (!composition_includes(r,scope,&s->public_includes)) goto invalid; }
+        else if (bit == 16384) { if (!composition_includes(r,scope,&s->public_includes,original_url)) goto invalid; }
         else if (bit == 32768) {
             unsigned fields = 0;
             if (!take(r,'{')) goto invalid;
@@ -721,7 +722,7 @@ invalid:
 }
 static int guest_public(struct reader *r, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope, struct delivery_public_selection **output, const char **reason) {
-    return guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,output,reason,0);
+    return guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,output,reason,0,NULL);
 }
 int delivery_guest_selection_parse(const char *body, size_t length,
     const char *request_id, const char *original_url, const char *policy, const char *wordpress_policy,
@@ -804,7 +805,7 @@ int delivery_guest_composition_parse_diagnostic(const char *body, size_t length,
             if (!string(&r,&text) || !equal(text,bit == 2 ? request_id : original_url)) {
                 selection_reject(reason,bit == 2 ? "guest-request-binding" : "guest-url-binding"); goto done;
             }
-        } else if (!guest_public_mode(&r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1)) goto done;
+        } else if (!guest_public_mode(&r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1,original_url)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }
@@ -821,7 +822,8 @@ done:
 static int inline_selection_payload(struct reader *r, const char *policy, const char *wordpress_policy,
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **source, struct delivery_public_selection **selection,
-    struct delivery_private_document **document, const char **reason, unsigned public_esi, unsigned manifest_version) {
+    struct delivery_private_document **document, const char **reason, unsigned public_esi, unsigned manifest_version,
+    const char *original_url) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -839,7 +841,7 @@ static int inline_selection_payload(struct reader *r, const char *policy, const 
         if (bit == 1) {
             if (!selected_public_mode(r,policy,wordpress_policy,source,1,1,reason,manifest_version)) return 0;
         } else if (bit == 16) {
-            if (*selection || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1)) return 0;
+            if (*selection || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason,1,original_url)) return 0;
         } else if (bit == 2) {
             if (*selection || !guest_public(r,policy,wordpress_policy,guest_policy,epoch,scope,selection,reason)) return 0;
         } else if (bit == 4) {
@@ -894,7 +896,7 @@ int delivery_inline_selection_parse_manifest(const char *body, size_t length,
                 selection_reject(reason,bit == 2 ? "inline-request-binding" : "inline-url-binding"); goto done;
             }
         } else if (!inline_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
-            source,selection,document,reason,public_esi,manifest_version)) goto done;
+            source,selection,document,reason,public_esi,manifest_version,original_url)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }
@@ -924,7 +926,7 @@ static int personal_selection_payload(struct reader *r, const char *policy, cons
     const char *guest_policy, const char *epoch, const char *scope,
     struct delivery_public_selection **selected, struct delivery_public_selection **guest,
     struct delivery_private_document **document, const char **reason, unsigned public_esi,
-    struct delivery_public_selection **source, unsigned source_retention, unsigned manifest_version) {
+    struct delivery_public_selection **source, unsigned source_retention, unsigned manifest_version, const char *original_url) {
     unsigned seen = 0;
     if (!take(r,'{')) return 0;
     for (;;) {
@@ -944,7 +946,7 @@ static int personal_selection_payload(struct reader *r, const char *policy, cons
         } else if (bit == 16) {
             if (!selected_public_mode(r,policy,wordpress_policy,source,1,1,reason,manifest_version)) return 0;
         } else if (bit == 2 || bit == 4) {
-            if (*guest || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,guest,reason,bit == 4)) return 0;
+            if (*guest || !guest_public_mode(r,policy,wordpress_policy,guest_policy,epoch,scope,guest,reason,bit == 4,original_url)) return 0;
         } else if (!private_document_type(r,document,0)) return 0;
         if (take(r,'}')) break;
         if (!take(r,',')) return 0;
@@ -1001,7 +1003,7 @@ int delivery_personal_selection_parse_manifest(const char *body, size_t length,
                 selection_reject(reason,bit == 2 ? "personal-request-binding" : "personal-url-binding"); goto done;
             }
         } else if (!personal_selection_payload(&r,policy,wordpress_policy,guest_policy,epoch,scope,
-            selected,guest,document,reason,public_esi,source,source_retention,manifest_version)) goto done;
+            selected,guest,document,reason,public_esi,source,source_retention,manifest_version,original_url)) goto done;
         if (take(&r,'}')) break;
         if (!take(&r,',')) goto done;
     }
