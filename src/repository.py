@@ -233,7 +233,7 @@ def ensure_cookie_modules():
     if not cookie_modules_compatible():raise ValueError('The installed Varnish modules cannot compile the cookie delivery APIs')
 
 
-def ensure_cookie_handoff():
+def ensure_cookie_handoff(*,install_dependencies=True):
     """Build against the existing engine; dependency setup cannot replace it."""
     engine=native.run('dpkg-query','-W','-f=${Version} ${db:Status-Status}','varnish').strip().split()
     if len(engine)!=2 or engine[1]!='installed':raise ValueError('A configured native Varnish package is required')
@@ -247,6 +247,8 @@ def ensure_cookie_handoff():
     if not shutil.which('cc'):dependencies.append('build-essential')
     if not shutil.which('pkg-config'):dependencies.append('pkg-config')
     if dependencies:
+        if not install_dependencies:
+            raise ValueError('Install matching Varnish build dependencies through the addon setup before starting the service')
         codename=release();arch=architecture()
         if RECORD.exists() or not existing_source(codename,arch):setup()
         native.run('apt-get','update','-o','APT::Update::Error-Mode=any')

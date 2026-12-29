@@ -68,11 +68,17 @@ def native_reuse_source(include):
     return None
 
 
-def build():
+def build(*, target=None, force=False):
+    """Publish a verified build, or cold-build into an isolated test directory.
+
+    Production callers retain the installed SDK's VMOD directory. Qualification
+    supplies its own output directory and force=True, so an installed receipt
+    cannot stand in for compiling the actual shipped translation units.
+    """
     source = Path(__file__).with_name('native')
     include = Path(command('pkg-config','--variable=includedir','varnishapi')) / 'varnish'
     tool = command('pkg-config','--variable=vmodtool','varnishapi')
-    target = Path(command('pkg-config','--variable=vmoddir','varnishapi'))
+    target = Path(command('pkg-config','--variable=vmoddir','varnishapi')) if target is None else Path(target)
     if not tool or not target.is_absolute() or not target.is_dir():
         raise RuntimeError('Install the development package matching the native Varnish engine')
     inputs = {name:(source/name).read_bytes() for name in
@@ -91,7 +97,7 @@ def build():
     inputs['abi'] = (include/'vmod_abi.h').read_bytes()
     # The virtual fetch uses the installed internal http_conn layout. Strict
     # VRT ABI alone is insufficient as a build receipt for internal headers.
-    for header in ('cache/cache_int.h','cache/cache.h','cache/cache_filter.h','vrt.h','vrt_obj.h'):
+    for header in ('cache/cache_int.h','cache/cache.h','cache/cache_filter.h','vrt.h','vrt_obj.h','vtim.h'):
         inputs['installed:'+header] = (include/header).read_bytes()
     compression = {'format':'deflate-v1','zlibVersion':command('pkg-config','--modversion','zlib'),
                    'compileFlags':shlex.split(command('pkg-config','--cflags','zlib')),
@@ -114,7 +120,7 @@ def build():
     receipt = target/'cookie_handoff.build.json'
     with (target/'.cookie_handoff.build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        if receipt.is_file() and library.is_file():
+        if not force and receipt.is_file() and library.is_file():
             old = json.loads(receipt.read_text())
             if old.get('signature')==signature and old.get('library')==hashlib.sha256(library.read_bytes()).hexdigest():
                 return library

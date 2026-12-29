@@ -11,7 +11,7 @@ def recover(settings_path):
     if not record:return
     old=record['previous'];new=record['next']
     current=native.read(service.UNIT).decode()
-    if current not in (service.unit(old.get('memory_mb',256)),service.unit(new['memory_mb'])):
+    if current.encode() not in service.owned_units(old.get('memory_mb',256))|service.owned_units(new['memory_mb']):
         raise ValueError('The owned service unit was changed; cache-size recovery is pending')
     state.write(service.UNIT,service.unit(old.get('memory_mb',256)).encode());service.UNIT.chmod(0o644)
     state.save(settings_path,old)

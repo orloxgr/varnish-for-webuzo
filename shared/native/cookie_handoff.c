@@ -9,6 +9,7 @@
 /* The request-owned virtual fetch needs the exact installed http_conn layout.
  * This is an explicit strict-ABI internal-header dependency, not bundled ABI. */
 #include "cache/cache_int.h"
+#include "vtim.h"
 #include "vcc_if.h"
 #include "delivery_mutation_wire.h"
 

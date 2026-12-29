@@ -15,6 +15,7 @@ import native
 import routing
 import state
 import vcl_cli
+import startup
 
 UNIT=Path('/etc/systemd/system/varnish-for-webuzo.service')
 ADMIN_SECRET=routing.CONFIG/'admin.secret'
@@ -22,7 +23,10 @@ ACTIVE=routing.CONFIG/'active.vcl'
 DAEMON='webuzo-varnish'
 CACHE=Path('/var/lib/varnish-for-webuzo-cache')
 ESI_FEATURE='+esi_ignore_other_elements'
-PREPARE_COOKIE='ExecStartPre=+/usr/bin/python3 -I /usr/local/webuzo/plugins/varnish-for-webuzo/src/prepare_cookie_module.py\n'
+LEGACY_PREPARE_COOKIE='ExecStartPre=+/usr/bin/python3 -I /usr/local/webuzo/plugins/varnish-for-webuzo/src/prepare_cookie_module.py\n'
+PREPARE_COOKIE=LEGACY_PREPARE_COOKIE.replace('ExecStartPre=', 'ExecCondition=')
+READY='ExecStartPost=+/usr/bin/python3 -I /usr/local/webuzo/plugins/varnish-for-webuzo/src/startup.py\n'
+FRONTEND=Path('/run/varnish-for-webuzo-cache/frontend.sock')
 
 def installed():return Path('/usr/sbin/varnishd').is_file()
 def running():
@@ -70,37 +74,8 @@ def current_source():
         raise RuntimeError('The running VCL source could not be verified; existing policy was left unchanged') from None
 
 def wait():
-    """Actual readiness/failure, without an addon elapsed-time cutoff.
-
-    Native CLI connection/framing defaults remain; native I/O is not unlimited.
-    KeyboardInterrupt/cancellation propagates through this one readiness loop.
-    """
-    while True:
-        managed=managed_state()
-        if (managed.get('LoadState')=='not-found' or
-            managed.get('ActiveState') in ('failed','inactive','deactivating')):
-            raise RuntimeError('The owned Varnish service stopped or failed before readiness')
-        pid=managed.get('MainPID','')
-        has_manager=pid.isdecimal() and int(pid)>0
-        manager=_process(int(pid)) if has_manager else None
-        if ((managed.get('ActiveState')=='active' and (managed.get('SubState')=='exited' or not has_manager)) or
-            (has_manager and manager is None)):
-            raise RuntimeError('The owned Varnish manager exited before readiness')
-        if managed.get('ActiveState')=='activating' and not has_manager:
-            # Start-pre has no manager yet; an unrelated CLI reply cannot make
-            # this actual unit ready before its own process exists.
-            time.sleep(.1);continue
-        try:
-            child=admin('status').strip()
-        except CLIUnavailable:
-            # A starting manager may not have opened its CLI yet. Re-read the
-            # actual service state on this same loop, never an elapsed timer.
-            time.sleep(.1);continue
-        if child=='Child in state running':return
-        if child not in ('Child in state starting','Child in state died, (restarting)'):
-            if child!='Child in state stopped' or managed.get('ActiveState')!='activating':
-                raise RuntimeError('The native Varnish child is not starting or running')
-        time.sleep(.1)
+    """Require the actual manager, native child and serving HTTP socket."""
+    startup.wait(managed_state, _process, admin, CLIUnavailable, FRONTEND)
 
 
 def _process(pid):
@@ -296,8 +271,10 @@ def unit(size=None):
     return '''[Unit]
 Description=Varnish for Webuzo
 After=network.target nginx.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
 [Service]
-Type=simple
+Type=exec
 TimeoutStartSec=infinity
 User=webuzo-varnish
 Group=webuzo-varnish
@@ -307,8 +284,9 @@ RuntimeDirectory=varnish-for-webuzo-cache
 RuntimeDirectoryMode=0755
 COOKIE_MODULE_PREPARE
 ExecStart=/usr/sbin/varnishd -j none -F -a public=/run/varnish-for-webuzo-cache/frontend.sock,mode=0666 -T 127.0.0.1:6086 -S /etc/varnish-for-webuzo/admin.secret -f /etc/varnish-for-webuzo/active.vcl -n /var/lib/varnish-for-webuzo-cache -p feature=+esi_ignore_other_elements -s malloc,CACHE_BUDGETm
+HTTP_READINESS
 Restart=on-failure
-RestartSec=2
+RestartSec=10
 LimitNOFILE=131072
 NoNewPrivileges=true
 CapabilityBoundingSet=
@@ -319,17 +297,27 @@ PrivateDevices=true
 ReadWritePaths=/var/lib/varnish-for-webuzo-cache
 [Install]
 WantedBy=multi-user.target
-'''.replace('CACHE_BUDGET',str(size)).replace('COOKIE_MODULE_PREPARE\n',PREPARE_COOKIE)
+'''.replace('CACHE_BUDGET',str(size)).replace('COOKIE_MODULE_PREPARE\n',PREPARE_COOKIE).replace('HTTP_READINESS\n',READY)
+
+
+def owned_units(size=None):
+    """Accept only exact generated units, including the previous boot contract."""
+    current=unit(size).encode()
+    legacy=(current.replace(b'StartLimitIntervalSec=300\nStartLimitBurst=3\n',b'')
+            .replace(b'Type=exec\n',b'Type=simple\n')
+            .replace(b'RestartSec=10\n',b'RestartSec=2\n')
+            .replace(PREPARE_COOKIE.encode(),LEGACY_PREPARE_COOKIE.encode())
+            .replace(READY.encode(),b''))
+    return {value.replace(feature,b'') if feature else value
+            for value in (current,legacy,legacy.replace(LEGACY_PREPARE_COOKIE.encode(),b'').replace(b'TimeoutStartSec=infinity\n',b''))
+            for feature in (b'',b' -p feature='+ESI_FEATURE.encode())}
 
 def configure_esi(size=None):
     """Persist native attribute parsing and enable it without restarting Varnish."""
     expected=unit(size).encode()
     previous=native.read(UNIT)
     # Accept only the exact owned unit, with or without this added parameter.
-    owned={value.replace(feature,b'') if feature else value
-           for value in (expected,expected.replace(PREPARE_COOKIE.encode(),b'').replace(b'TimeoutStartSec=infinity\n',b''))
-           for feature in (b'',b' -p feature='+ESI_FEATURE.encode())}
-    if previous not in owned:
+    if previous not in owned_units(size):
         raise ValueError('The owned service unit was changed')
     changed=previous!=expected
     try:
@@ -468,7 +456,7 @@ def purge(site):
 
 def stop():
     if UNIT.exists():
-        if native.read(UNIT).decode()!=unit():raise ValueError('The owned service unit was changed')
+        if native.read(UNIT) not in owned_units():raise ValueError('The owned service unit was changed')
         native.run('systemctl','disable','--now','varnish-for-webuzo')
         # Varnish may report exit status 64 when systemd terminates its child.
         # Clear that stopped unit's failure state before systemd cleans its state.

@@ -3,6 +3,8 @@ import connections
 import native
 import routing
 import socket
+import re
+import origin_admission
 
 
 def control_span(text,config):
@@ -56,13 +58,23 @@ def plan(changes,previous,config):
     if not change or not change['before']:return None
     desired=connections.render(config)
     if desired in change['before']:return None
+    before=change['before']
+    old_maps=origin_admission.maps(previous)
+    if old_maps:
+        if before.count(old_maps)==1:before=before.replace(old_maps,'',1)
+        elif any(re.search(r'\blimit_conn\s+wv_origin_(?:cart_)?'+re.escape(sid)+r'\s',before)
+                 for sid in origin_admission.scopes(previous)):
+            raise ValueError('The current owned origin admission maps were changed')
+    desired=desired.removeprefix(origin_admission.maps(config))
+    overlap_maps=origin_admission.overlap(previous,config)
     same_port=previous.get('control_port')==config.get('control_port')
     if previous.get('control_port'):
-        start,end=control_span(change['before'],previous)
-        staged=(change['before'][:start]+change['before'][end:]+desired if same_port else change['before']+desired)
-    else:staged=change['before']+desired
+        start,end=control_span(before,previous)
+        staged=(before[:start]+before[end:]+desired if same_port else before+desired)
+    else:staged=before+desired
+    staged=overlap_maps+staged
     change['staged']=staged
-    return dict(change=change,ready={key:config[key] for key in ('origin','control_port','control_marker')},
+    return dict(change=change,ready={key:config[key] for key in ('origin','control_port','control_marker','sites') if key in config},
                 proxy_timeouts=config['proxy_timeouts'],previous_endpoints=endpoints(change['before']))
 
 

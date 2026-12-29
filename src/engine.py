@@ -25,6 +25,7 @@ import aggressive
 import cms_inventory
 import origin_bridge
 import parallel_esi_state
+import origin_admission
 
 SETTINGS=state.ROOT/'settings.json'
 JOURNAL=state.ROOT/'transaction.json'
@@ -37,6 +38,8 @@ def inventory(config,discover=False,discover_id=None,refresh_changed=False):
         previous=config.get('sites',{}).get(sid,{})
         site['profile']=profiles.selected(previous) if sid in config.get('sites',{}) else profiles.default(config)
         site['parallel_esi']=previous.get('parallel_esi',False)
+        site['origin_concurrency']=origin_admission.limit(previous.get('origin_concurrency'))
+        site['origin_cart_concurrency']=origin_admission.limit(previous.get('origin_cart_concurrency'))
         if type(site['parallel_esi']) is not bool:raise ValueError('Invalid parallel ESI setting')
         site.update(enabled=bool(previous.get('enabled')) and not bool(site['error']),token=previous.get('token') or secrets.token_hex(32),bypass=previous.get('bypass',[]))
         site.update(recv_vcl=previous.get('recv_vcl',''),backend_vcl=previous.get('backend_vcl',''))
@@ -88,7 +91,7 @@ def plans(previous,next_config):
     for site in next_config['sites'].values():
         if not site['enabled'] or site['error']:continue
         target=routing.CONFIG/(site['id']+'.conf')
-        changes.append(own_file(target,routing.domain(site,next_config['gateway'],timeouts.settings(next_config))))
+        changes.append(own_file(target,routing.domain(site,next_config['gateway'],timeouts.settings(next_config),config=next_config)))
         for domain in site['custom_domains']:
             desired[str(native.CUSTOM/(domain+'.conf'))]=target
             desired[str(native.APACHE_CUSTOM/(domain+'.conf'))]=routing.CONFIG/'client-ip.conf'
@@ -282,7 +285,7 @@ def action(request):
     operation=request.get('action')
     allowed={'status','install','configure','purge','reconcile','start','remove','usage','resize','connection','connection_setup','vcl','defaults','profile_rules','browser_defaults','browser_site','browser_restore'}
     if operation not in allowed:raise ValueError('Unknown action')
-    fields={'configure':{'id','enabled','bypass','profile','recv_vcl','backend_vcl','aggressive','aggressive_ttl','cms_excluded_directories','parallel_esi'},'reconcile':{'refresh_cms'},'purge':{'id'},'connection':{'id'},'connection_setup':{'port'},'vcl':{'id','profile','recv_vcl','backend_vcl'},'resize':{'memory_mb'},'defaults':{'profile'},'profile_rules':{'profile','recv_vcl','backend_vcl'},'browser_defaults':{'settings'},'browser_site':{'id','settings'}}
+    fields={'configure':{'id','enabled','bypass','profile','recv_vcl','backend_vcl','aggressive','aggressive_ttl','cms_excluded_directories','parallel_esi','origin_concurrency','origin_cart_concurrency'},'reconcile':{'refresh_cms'},'purge':{'id'},'connection':{'id'},'connection_setup':{'port'},'vcl':{'id','profile','recv_vcl','backend_vcl'},'resize':{'memory_mb'},'defaults':{'profile'},'profile_rules':{'profile','recv_vcl','backend_vcl'},'browser_defaults':{'settings'},'browser_site':{'id','settings'}}
     allowed_keys={'actor','admin','action'}|fields.get(operation,set())
     if set(request)-allowed_keys:raise ValueError('Unexpected request field')
     if 'refresh_cms' in request and type(request['refresh_cms']) is not bool:raise ValueError('CMS refresh must be a checkbox value')
@@ -348,6 +351,10 @@ def action(request):
                     service.purge(site);return dict(message='Site cache cleared')
                 if operation=='configure':
                     if type(request.get('enabled')) is not bool:raise ValueError('Invalid enabled value')
+                    if 'origin_concurrency' in request:
+                        site['origin_concurrency']=origin_admission.limit(request['origin_concurrency'])
+                    if 'origin_cart_concurrency' in request:
+                        site['origin_cart_concurrency']=origin_admission.limit(request['origin_cart_concurrency'])
                     if 'parallel_esi' in request:
                         if type(request['parallel_esi']) is not bool:raise ValueError('Parallel ESI must be a checkbox value')
                         site['parallel_esi']=request['parallel_esi']

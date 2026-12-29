@@ -17,6 +17,7 @@ def proxy(target,gateway='',origin=False,allowances=None):
     allowances=timeouts.validate(allowances) if allowances is not None else timeouts.settings()
     return '''proxy_pass '''+target+''';
 proxy_cache off;
+proxy_intercept_errors off;
 proxy_http_version 1.1;
 proxy_set_header Connection "";
 proxy_set_header Host $host;
@@ -42,13 +43,20 @@ proxy_send_timeout '''+timeouts.seconds(allowances['send'])+''';
 proxy_next_upstream off;
 '''
 
-def domain(site,gateway,allowances=None):
+def domain(site,gateway,allowances=None,*,config=None):
     allowances=timeouts.validate(allowances) if allowances is not None else timeouts.settings()
     hosts='^('+'|'.join(re.escape(native.hostname(n)).replace('\\.','[.]') for n in site['names'])+')$'
     exclusions=[]
     for path in policy.paths(site.get('bypass',[])):
         exclusions.append('if ($uri ~* '+policy.quoted('^'+policy.literal_bytes(unquote(path)))+') { return 419; }')
-    return (TEMPLATES/'domain.conf').read_text().replace('@@STATIC_BYPASS@@','\n'.join(exclusions)).replace('@@ASSET_EXTENSIONS@@',browser_cache.EXTENSIONS).replace('@@BROWSER_CACHE@@',browser_cache.directives(site)).replace('@@HOSTS@@',hosts).replace('@@VARNISH_PROXY@@',proxy('http://unix:/run/varnish-for-webuzo-cache/frontend.sock:',gateway,allowances=timeouts.frontend(allowances))).replace('@@NATIVE_PROXY@@',proxy('$wv_native_origin',allowances=allowances))
+    fallback='return 503;\n'
+    if config and config.get('control_port') and config.get('origin'):
+        import connections
+        target='http://127.0.0.1:'+str(connections.port(config['control_port']))
+        if not re.fullmatch('[0-9a-f]{64}',config['origin']):raise ValueError('Invalid origin connection identity')
+        fallback=proxy(target,allowances=allowances).replace('proxy_set_header X-WV-Origin "";',
+            'proxy_set_header X-WV-Origin "'+config['origin']+'";')
+    return (TEMPLATES/'domain.conf').read_text().replace('@@STATIC_BYPASS@@','\n'.join(exclusions)).replace('@@ASSET_EXTENSIONS@@',browser_cache.EXTENSIONS).replace('@@BROWSER_CACHE@@',browser_cache.directives(site)).replace('@@HOSTS@@',hosts).replace('@@VARNISH_PROXY@@',proxy('http://unix:/run/varnish-for-webuzo-cache/frontend.sock:',gateway,allowances=timeouts.frontend(allowances))).replace('@@NATIVE_PROXY@@',proxy('$wv_native_origin',allowances=allowances)).replace('@@FALLBACK_PROXY@@',fallback)
 
 def pointer(path,target,manifest,enabled):
     path=Path(path)

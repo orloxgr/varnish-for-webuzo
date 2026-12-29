@@ -192,6 +192,10 @@ under `/etc/varnish-for-webuzo`; it does not patch Webuzo source, factory templa
 or generated vhosts. Saved settings are retained across plugin updates and native
 rebuilds. HTTP/HTTPS host and account boundaries remain site-scoped.
 
+Administrators can explicitly assign per-site origin concurrency and a cart
+sub-budget to contain application overload while preserving cache HITs and
+static files. See [startup and origin admission](docs/SERVICE-STARTUP.md).
+
 Disabling a domain restores native routing. Removing the setup or deactivating
 the addon removes its routing/service integration and returns sites to Webuzo.
 Distribution packages and saved preferences remain available for later setup.

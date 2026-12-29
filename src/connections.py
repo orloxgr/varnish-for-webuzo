@@ -8,6 +8,7 @@ import secrets
 import socket
 import time
 import timeouts
+import origin_admission
 
 HOST='127.0.0.1'
 DEFAULT_PORT=82
@@ -79,7 +80,7 @@ server {
 
 def origin_marker(config):
     return hashlib.sha256(json.dumps([config['origin'],config['control_port'],
-        config['control_marker'],timeouts.settings(config)],sort_keys=True).encode()).hexdigest()
+        config['control_marker'],timeouts.settings(config),origin_admission.scopes(config)],sort_keys=True).encode()).hexdigest()
 
 
 def render(config):
@@ -98,13 +99,14 @@ def render(config):
  location @wv_origin {
   if ($http_x_wv_origin != "'''+config['origin']+'''") { return 403; }
   if ($http_x_forwarded_proto !~ ^https?$) { return 403; }
+'''+origin_admission.directives(config)+'''
   set $wv_native_origin '''+HTTP_ORIGIN+''';
   if ($http_x_forwarded_proto = https) { set $wv_native_origin '''+HTTPS_ORIGIN+'''; }
 '''+routing.proxy('$wv_native_origin',origin=True,allowances=timeouts.settings(config))+'''
  }
 '''
     end=text.rfind('}')
-    return text[:end]+origin+text[end:]
+    return origin_admission.maps(config)+text[:end]+origin+text[end:]
 
 
 def available(config):

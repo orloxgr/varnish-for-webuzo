@@ -7,6 +7,19 @@ work mentioned in an earlier entry. For current behavior and installation, see
 
 ## Unreleased
 
+- Make deterministic preparation failures skip service startup without a rebuild
+  loop. Verify the manager, native child and HTTP socket before readiness; catch
+  a dead manager even while systemd still reports `start-post`. Bound daemon
+  restart frequency to three starts per 300 seconds, ten seconds apart. No new
+  compiler or application elapsed-time limit is introduced.
+- Add explicit per-site aggregate origin concurrency and an optional standard
+  GET cart sub-budget. Keep aliases, private origin work and permitted outage
+  reads on the same guarded hop; preserve HIT/static service and refuse write
+  replay. Include a preview/compare-and-swap settings-only handover command.
+- Cold-build against the installed SDK in an isolated output directory, include
+  the installed `vtim.h` in the build identity and prevent package installation
+  from startup preparation. See [startup qualification](docs/SERVICE-STARTUP.md).
+
 - Accept a canonical signed comparison selector on public guest includes only
   when it exactly matches the caller-bound original request. Preserve full URL
   identity through standalone, inline and personal selection; PHP still owns

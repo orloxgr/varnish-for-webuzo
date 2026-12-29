@@ -57,6 +57,25 @@ def prepare_parallel_policy_locked(*, retiring=False):
     return True
 
 
-if __name__=='__main__':
-    repository.ensure_cookie_handoff()
-    prepare_parallel_policy()
+def main():
+    """A deterministic preparation error skips startup, never a rebuild loop."""
+    try:
+        repository.ensure_cookie_handoff(install_dependencies=False)
+        prepare_parallel_policy()
+    except Exception:
+        # ExecCondition exit 1 deliberately leaves the unit inactive. Details
+        # may contain policy source and belong only in the existing root store.
+        import traceback
+        import time
+        try:
+            import state
+            state.save(state.ROOT/'last-startup-error.json',dict(time_utc=time.time(),diagnostic=traceback.format_exc()))
+        except Exception:
+            print('Varnish preparation failed; root-private diagnostics could not be saved.',file=sys.stderr)
+        else:
+            print('Varnish preparation failed; see /var/lib/varnish-for-webuzo/last-startup-error.json.',file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__=='__main__':raise SystemExit(main())
