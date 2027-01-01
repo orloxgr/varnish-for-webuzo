@@ -1,5 +1,9 @@
 # Authenticated HTTP invalidation. The compiler authenticates the local caller
 # and assigns the immutable site identity before entering this subroutine.
+sub vcl_pipe {
+    # Publication may never execute origin; ordinary pipes keep native behavior.
+    if (cookie_handoff.completed_publication_active()) {}
+}
 sub wvw_http_control {
     if (req.http.X-UltraCache-Soft-Purge || req.http.X-Purge == "soft") {
         if (req.method != "PURGE" ||
@@ -39,6 +43,7 @@ sub wvw_http_control {
         if (req.url != "/__ultracache-vcl-contract-v2") {
             return (synth(400, "Invalid cache control request"));
         }
+        call scp_completed_publication_control;
         call scp_reuse_control;
         # The versioned protocol uses VCL-quoted operands. Extract only the
         # generated host and selector; the expression itself is never executed.
@@ -134,7 +139,11 @@ sub wvw_exact_http_purge {
     return (synth(200, "URL cache purged"));
 }
 
-sub vcl_synth {
+sub wvw_control_response {
+    if (cookie_handoff.completed_publication_operation()) {
+        set req.http.X-WV-Control = "2";
+        set req.http.X-UltraCache-Operation = cookie_handoff.completed_publication_operation();
+    }
     if (req.http.X-WV-Control == "2") {
         set resp.http.X-UltraCache-VCL-Contract = "2";
         set resp.http.X-UltraCache-VCL-Adapter = "ultracache-webuzo-v2";
@@ -155,5 +164,9 @@ sub vcl_synth {
             set resp.http.X-UltraCache-VCL-Result = "error";
         }
     }
+}
+
+sub vcl_synth {
+    call wvw_control_response;
     if (cookie_handoff.reuse_control_synth()) { return (deliver); }
 }

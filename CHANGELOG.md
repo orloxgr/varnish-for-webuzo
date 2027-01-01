@@ -5,7 +5,21 @@ Entries describe their version's state; later releases can resolve the remaining
 work mentioned in an earlier entry. For current behavior and installation, see
 [README](README.md).
 
-## Unreleased
+## 0.13.44 — 2027-01-01
+
+- Import completed public collector sources through authenticated, scoped native
+  publication, preserving the original generation, expiry, representation and
+  purge authority. Only the operation that actually stores the source reports
+  `storedNow`, preventing duplicate application population dispatches.
+- Populate a missing complete guest response through authenticated public-only
+  Warm even when its imported ESI parent is already cached. Repeated Warm uses
+  an existing guest without repeating its producer. Basic behavior is unchanged.
+- Preserve Webuzo authentication and operation response headers through native
+  publication restarts and the early synthetic response path.
+- Adapt the native TTL regression to Webuzo's actual site VCL field; no origin
+  lifetime cap or new service is introduced.
+
+## 0.13.43 — 2026-12-29
 
 - Make deterministic preparation failures skip service startup without a rebuild
   loop. Verify the manager, native child and HTTP socket before readiness; catch

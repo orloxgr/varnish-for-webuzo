@@ -24,6 +24,8 @@ def compile_rules(groups,site_header,credentials=None):
             +warm+
             'cookie_handoff.guest_select(req.http.X-SCP-Site,"'+digest+'",{"'+rules+'"});\n'
             'set req.http.X-SCP-Selection-State = cookie_handoff.selection_begin(req.http.X-SCP-Site,"'+digest+'",{"'+rules+'"},req.http.X-SCP-Selection-Operation == "cold-begin",req.http.X-SCP-Selection-Operation == "reselect");\n'
+            '} else if (req.http.X-SCP-Selection-Operation == "completed-publication") {\n'
+            'set req.http.X-SCP-Completed-Publication-Status = cookie_handoff.completed_publication_control(req.http.X-SCP-Site,"'+digest+'",{"'+rules+'"});\n'
             '} else if (req.http.X-SCP-Selection-Operation == "actions") {\n'
             'set req.http.X-SCP-Selection-Actions = cookie_handoff.selection_actions({"'+rules+'"},req.http.X-SCP-Selection-Names);\n}\n}')
     return '\n'.join(result)

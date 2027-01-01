@@ -7,15 +7,16 @@
  * object's deliver boundary. Optional allocation failure leaves old service. */
 static int source_manifest_receipt_capture(VRT_CTX, struct continuation *d, struct public_fill_receipt *r) {
     const struct source_retention *s = d ? d->source_retention : NULL;
-    const struct delivery_public_selection *source = s ? s->source : NULL;
+    const struct delivery_public_selection *source = s ? (s->warm_parent ? d->selection : s->source) : NULL;
+    const struct delivery_public_parent *parent = s && s->warm_parent ? d->public_parent : source ? source->parent : NULL;
     struct delivery_source_manifest *owned;
     char representation[65], generation[65];
-    if (!source || !r) return 0;
+    if (!source || !parent || !r) return 0;
     r->source_manifest_declined = source->source_manifest_declined;
     if (!source->source_manifest) return 1;
     r->source_manifest_declined = 1;
     if (d->source_frame_version != 1 || !source_retention_current(d) || !r || !r->raw_source ||
-        !delivery_source_manifest_matches(source->source_manifest,source->parent->generation,source->manifest,source->occurrences) ||
+        !delivery_source_manifest_matches(source->source_manifest,parent->generation,source->manifest,source->occurrences) ||
         !inventory_native_object_identity(ctx,ctx->req->objcore,ctx->req->digest,s->epoch,representation,generation) ||
         !(owned = delivery_source_manifest_clone(source->source_manifest))) return 0;
     delivery_source_manifest_free(r->source_manifest); r->source_manifest = owned;

@@ -52,7 +52,7 @@ import cookie_handoff;
     text.append(parallel_vcl['source'])
     # This first synth extension must precede shared early returns and the
     # authenticated control extension that deliberately adds capability fields.
-    text.append('sub vcl_synth { call scp_parallel_esi_strip; }')
+    text.append('sub vcl_synth { call scp_parallel_esi_strip; if (cookie_handoff.completed_publication_synth()) { call wvw_control_response; return (deliver); } }')
     for scheme,name in (('http','plain'),('https','secure')):
         text.append('backend '+name+' { .host = "127.0.0.1"; .port = "'+str(connections.port(config.get('control_port',connections.DEFAULT_PORT)))+'"; '+
             '.connect_timeout = '+timeouts.seconds(allowances['connect'])+'; '+

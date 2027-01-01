@@ -235,6 +235,7 @@ sub scp_recv {
     }
 }
 sub scp_pass {
+    if (cookie_handoff.completed_publication_active()) { return (synth(409,"Publication route refused")); }
     if (cookie_handoff.public_seed_probe()) { return (synth(204,"Public dependency missing")); }
     if (req.esi_level == 0 && req.http.X-SCP-Profile == "ultracache" && cookie_handoff.delivery_guard()) {
         return (synth(503, "Prepared parent unavailable"));
@@ -496,6 +497,10 @@ sub scp_backend_response {
     call scp_response_variants;
 }
 sub scp_deliver {
+    if (cookie_handoff.completed_publication_active()) {
+        set req.http.X-SCP-Completed-Publication-Status = cookie_handoff.completed_publication_deliver();
+        return (synth(std.integer(req.http.X-SCP-Completed-Publication-Status,503),"Completed publication"));
+    }
     unset resp.http.X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version;
     unset resp.http.X-UltraCache-Delivery-Source-Retention-Version;
     unset resp.http.X-UltraCache-Public-Selection-Source-Retention-Version;

@@ -15,12 +15,21 @@ static int source_retention_current(const struct continuation *d) {
     const struct source_retention *s = d ? d->source_retention : NULL;
     const struct public_declaration *p = s ? public_declaration(d->site,d->host,d->selection_scope) : NULL;
     const struct public_fill_receipt *r = source_retention_receipt(d);
-    return s && p && p->parent_enabled && p->source_retention &&
+    int source_current = s && (s->warm_parent
+        ? !d->inline_requested && d->warm_parent_only && !d->guest_complete &&
+          d->source_stage == SOURCE_COMPLETE && d->selection && d->selection->source_only &&
+          d->public_parent && d->source_manifest && d->manifest &&
+          !strcmp(d->source_generation,d->public_parent->generation) &&
+          !strcmp(d->source_manifest,d->manifest) && s->deadline == d->source_deadline
+        : s->source && s->source->source_only && s->source->parent);
+    return (!d || !d->completed_publication || (d->completed_publication->phase == 2 &&
+        completed_publication_current_locked(d))) &&
+        s && source_current && p && p->parent_enabled && p->source_retention &&
         public_declaration_for_url(d->site,d->host,d->url) == p &&
         p->identity == s->declaration_identity && p->public_fill_revision == s->revision &&
         !strcmp(public_registry_epoch,s->epoch) && !strcmp(p->wordpress_policy,d->wordpress_policy) &&
         !d->source_declined && !d->source_unstable && r && r->state != 2 &&
-        s->source && s->source->source_only && s->source->parent && s->deadline > VTIM_real();
+        s->deadline > VTIM_real();
 }
 static void source_retention_free(struct continuation *d) {
     struct source_retention *s = d->source_retention;
@@ -37,12 +46,14 @@ static int source_retention_capture(VRT_CTX, struct continuation *d) {
     struct public_fill_receipt *r;
     struct public_declaration *p;
     char identity[128];
-    (void)ctx;
+    int warm = !d->inline_requested && vmod_guest_warm_public_result(ctx) &&
+        (d->source_stage == SOURCE_CAPTURE || d->source_stage == SOURCE_RESOLVER);
     source_retention_free(d);
     d->source_frame_version = 0;
     pthread_mutex_lock(&lock);
     p = public_declaration(d->site,d->host,d->selection_scope);
-    if (!p || !p->parent_enabled || !p->source_retention || !d->inline_requested) {
+    if (!p || !p->parent_enabled || !p->source_retention ||
+        (!d->inline_requested && !(warm && public_policy(p->javascript_policy)))) {
         pthread_mutex_unlock(&lock); return 1;
     }
     s = calloc(1,sizeof(*s)); r = calloc(1,sizeof(*r));
@@ -52,6 +63,9 @@ static int source_retention_capture(VRT_CTX, struct continuation *d) {
         free(s); free(r); pthread_mutex_unlock(&lock); return 1;
     }
     s->declaration_identity = p->identity; s->revision = p->public_fill_revision;
+    /* Warm already owns both real snapshot fills. This mode owns receipt
+     * metadata only; never alias its parent body or enter the inline restart. */
+    s->warm_parent = warm;
     d->source_frame_version = public_policy(p->javascript_policy) ? 1 : 0;
     memcpy(s->epoch,public_registry_epoch,65);
     struct public_fill_receipt **at = &p->public_fills;
@@ -105,9 +119,12 @@ static void source_retention_response(VRT_CTX) {
     pthread_mutex_lock(&lock);
     entry = priv && priv->priv ? delivery_entry(*(uint64_t *)priv->priv) : NULL;
     d = entry ? entry->delivery : NULL;
-    if (source_retention_filling(d)) {
+    if (source_retention_filling(d) || (d && d->source_retention &&
+        d->source_retention->warm_parent && d->warm_parent_only && d->snapshot_mode)) {
         remaining = fmax(0,d->source_retention->deadline-VTIM_real());
-        if (!source_retention_current(d) || http_GetStatus(ctx->http_beresp) != 200 ||
+        if (!source_retention_current(d) ||
+            (d->completed_publication && !completed_publication_vary_current_locked(ctx,d)) ||
+            http_GetStatus(ctx->http_beresp) != 200 ||
             http_CountHdr(ctx->http_beresp,H_Set_Cookie) || http_CountHdr(ctx->http_beresp,h_set_cookie2)) {
             VRT_l_beresp_uncacheable(ctx,1); VRT_l_beresp_ttl(ctx,0);
         } else if (VRT_r_beresp_ttl(ctx) > remaining) VRT_l_beresp_ttl(ctx,remaining);
@@ -133,6 +150,36 @@ static int source_retention_finish(VRT_CTX, struct continuation *d) {
     pthread_mutex_unlock(&lock);
     VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache raw source retention: %s",valid ? "stored" : "publication-declined");
     return 1; /* Intercept before ESI/cookies reach the browser. */
+}
+/* Actual authenticated Warm parent delivery, after its existing native fill.
+ * No additional fetch/store, and no authority over a prior cached object. */
+static void source_retention_warm_finish(VRT_CTX, struct continuation *d) {
+    struct source_retention *s = d->source_retention;
+    struct public_fill_receipt *r;
+    int valid;
+    double ttl;
+    const char *marker;
+    if (!s || !s->warm_parent) return;
+    pthread_mutex_lock(&lock);
+    r = source_retention_receipt(d);
+    ttl = VRT_r_obj_ttl(ctx);
+    /* VCL removes internal fields from the response before this Warm branch.
+     * The actual stored object, not a restored/browser header, owns the token. */
+    marker = ctx->req->objcore ? HTTP_GetHdrPack(ctx->req->wrk,ctx->req->objcore,HDR("X-SCP-Public-Fill")) : NULL;
+    valid = vmod_guest_warm_public_result(ctx) && source_retention_current(d) &&
+        d->phase == D_RECOVERY && d->recovery_received &&
+        http_GetStatus(ctx->http_resp) == 200 && !VRT_r_obj_uncacheable(ctx) &&
+        isfinite(ttl) && ttl > 0 && !http_CountHdr(ctx->http_resp,H_Set_Cookie) &&
+        !http_CountHdr(ctx->http_resp,h_set_cookie2) &&
+        marker && !strcmp(marker,s->receipt);
+    if (r) {
+        if (valid) (void)source_manifest_receipt_capture(ctx,d,r);
+        r->state = valid ? 1 : 2;
+        r->deadline = valid ? fmin(s->deadline,ctx->now+ttl) : VTIM_real();
+    }
+    s->stored = valid;
+    pthread_mutex_unlock(&lock);
+    VSLb(ctx->vsl,SLT_VCL_Log,"UltraCache Warm source receipt: %s",valid ? "stored" : "publication-declined");
 }
 static int source_retention_resume(VRT_CTX, struct continuation *d) {
     struct source_retention *s = d->source_retention;

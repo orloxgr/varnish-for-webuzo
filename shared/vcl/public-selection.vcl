@@ -128,12 +128,16 @@ sub scp_selection_negotiate {
 }
 
 sub scp_selection_capabilities {
+    unset resp.http.X-UltraCache-VCL-Completed-Publication-Version;
     unset resp.http.X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Source-Retention-Version;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Enabled;
     unset resp.http.X-UltraCache-VCL-Public-Selection-Inline-Cookie-Version;
     if (req.http.X-SCP-Profile == "ultracache" && resp.status == 200 &&
         req.http.X-UltraCache-Operation == "capabilities") {
+        if (cookie_handoff.completed_publication_available(req.http.X-SCP-Site,req.http.host,req.http.X-SCP-Selection-Scope)) {
+            set resp.http.X-UltraCache-VCL-Completed-Publication-Version = "1";
+        }
         if (cookie_handoff.selection_javascript_registration_available()) {
             set resp.http.X-UltraCache-VCL-Public-Selection-JavaScript-Registration-Version = "1";
         }
@@ -193,6 +197,18 @@ sub scp_selection_capabilities {
             }
         }
         set resp.http.X-UltraCache-VCL-Public-Selection-Actions = req.http.X-SCP-Selection-Actions;
+    }
+}
+
+# Only called after the adapter's loopback/site-token control authentication.
+sub scp_completed_publication_control {
+    if (req.http.X-UltraCache-Operation ~ "^completed-publication-(reserve|commit|cancel)$") {
+        set req.http.X-SCP-Selection-Operation = "completed-publication";
+        set req.http.X-SCP-Completed-Publication-Status = "503";
+        call scp_selection_context;
+        unset req.http.X-SCP-Selection-Operation;
+        if (req.http.X-SCP-Completed-Publication-Status == "-1") { return (restart); }
+        return (synth(std.integer(req.http.X-SCP-Completed-Publication-Status,503),"Completed publication"));
     }
 }
 

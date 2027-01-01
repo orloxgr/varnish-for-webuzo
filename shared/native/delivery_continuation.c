@@ -19,6 +19,13 @@
 
 /* Separate top-request eligibility storage does not create a continuation. */
 static const char guest_top_token;
+struct guest_request;
+struct public_declaration;
+static int completed_publication_header_digest(const struct http *, const char *, const char *, int, char [65]);
+static void completed_publication_warm_capture(VRT_CTX, struct guest_request *, const struct public_declaration *, const char *);
+static int completed_publication_warm_current_locked(const struct continuation *);
+static int completed_publication_warm_probe_current_locked(const struct guest_request *);
+static int completed_publication_warm_source_current(VRT_CTX, const struct continuation *, const struct delivery_public_selection *);
 static int public_seed_dispatch(VRT_CTX);
 static int inventory_probe_ingress(VRT_CTX);
 static int inventory_probe_miss(VRT_CTX);
@@ -90,6 +97,9 @@ struct guest_request {
     char shared_manifest[65];
     unsigned warm_requested, warm_single, warm_checked, warm_valid, warm_delivered;
     unsigned warm_guest_filling, warm_guest_populated, warm_public;
+    unsigned warm_guest_probe;
+    char warm_import[65], warm_generation[65], warm_accept_encoding[65];
+    double warm_deadline;
     char *warm_projection, *warm_authorization, *warm_delivery;
     char *key, *policy, *wordpress_policy, *epoch, *scope;
     char *native_policy, *rules;
@@ -143,6 +153,9 @@ VCL_VOID vmod_guest_ingress(VRT_CTX) {
         if (http_GetHdr(ctx->http_req,projection,&value)) g->warm_projection = strdup(value);
         if (http_GetHdr(ctx->http_req,authorization,&value)) g->warm_authorization = strdup(value);
         if (http_GetHdr(ctx->http_req,delivery,&value)) g->warm_delivery = strdup(value);
+        if (g->warm_requested && !completed_publication_header_digest(ctx->http_req,"Accept-Encoding",NULL,0,g->warm_accept_encoding)) {
+            VRT_fail(ctx,"Warm representation snapshot unavailable");
+        }
     }
 }
 static void guest_disable(VRT_CTX) {
@@ -153,7 +166,7 @@ VCL_STRING vmod_guest_key(VRT_CTX) {
     struct guest_request *g;
     if (ctx->req->esi_level || public_seed_dispatch(ctx)) return NULL;
     g = guest_context(ctx);
-    return g && (!g->disabled || (g->warm_valid && g->warm_guest_filling)) && g->key
+    return g && (!g->disabled || (g->warm_valid && (g->warm_guest_filling || g->warm_guest_probe))) && g->key
         ? WS_Copy(ctx->ws,g->key,-1) : NULL;
 }
 VCL_BOOL vmod_guest_shared_pending(VRT_CTX) {
@@ -249,7 +262,16 @@ struct source_retention {
     uint64_t declaration_identity, revision;
     char epoch[65], receipt[65];
     double deadline;
-    unsigned phase, guest_disabled, restart, stored;
+    unsigned phase, guest_disabled, restart, stored, warm_parent;
+};
+struct completed_publication_operation {
+    char token[65], context[65], id[65];
+    char original_accept_encoding[65]; /* Exact upload input before native restart normalization. */
+    const char *operation; /* Fixed authenticated opcode, retained over restart. */
+    char *reply, *scheme, *accept, *control_site, *control_host, *control_scope;
+    size_t reply_length;
+    unsigned phase, status; /* 0 control, 1 queued, 2 filling, 3 finished */
+    unsigned stored_now; /* Only this operation's completed store, never a replay. */
 };
 static void delivery_reuse_release(VRT_CTX, struct delivery_reuse_plan *);
 struct continuation {
@@ -313,6 +335,7 @@ struct continuation {
     struct delivery_private_document *document;
     struct delivery_public_selection *selection;
     struct delivery_public_selection *warm_source; /* same Warm owner, until both native fills */
+    char warm_import[65], warm_generation[65]; /* current completed-source authority, not body storage */
     char reuse_origin_request[65], reuse_origin_challenge[65], reuse_recipe[65];
     char reuse_publication[65], reuse_representation[65];
     char *reuse_scope;
@@ -330,6 +353,7 @@ struct continuation {
     struct public_seed_context *public_seed;
     unsigned public_seed_retried;
     struct source_retention *source_retention;
+    struct completed_publication_operation *completed_publication;
     /* Dormant internal acquisition owner; no negotiated protocol or caller yet. */
     struct delivery_public_inventory *public_inventory;
     struct worker *inventory_worker; /* refreshed by the current TOP owner */
@@ -342,10 +366,15 @@ struct continuation {
     unsigned script_source_complete; /* explicit complete source requires projection */
     struct source_body_admission *source_body;
 };
+static int completed_publication_current_locked(const struct continuation *);
+static int completed_publication_vary_current_locked(VRT_CTX, const struct continuation *);
+static int completed_publication_recv(VRT_CTX, struct continuation *);
+static void completed_publication_free(struct continuation *);
 static int source_retention_capture(VRT_CTX, struct continuation *);
 static int source_retention_current(const struct continuation *);
 static int source_retention_begin(VRT_CTX, struct continuation *);
 static int source_retention_finish(VRT_CTX, struct continuation *);
+static void source_retention_warm_finish(VRT_CTX, struct continuation *);
 static int source_retention_resume(VRT_CTX, struct continuation *);
 static int source_retention_backend(VRT_CTX, struct continuation *, struct task *);
 static void source_retention_free(struct continuation *);
@@ -487,6 +516,7 @@ static void delivery_fini(VRT_CTX, void *value) {
     close_owner(&d->association);
     delivery_source_analysis_reset(ctx,d);
     source_retention_free(d);
+    completed_publication_free(d);
     public_seed_free(d);
     delivery_reuse_release(ctx,d->reuse_plan);
     delivery_reuse_candidate_free(d->reuse_candidate); free(d->reuse_scope);
@@ -621,9 +651,17 @@ static int delivery_parse(VRT_CTX, struct continuation *d) {
         } else ok = delivery_public_source_parse_manifest_diagnostic(d->body,d->length,d->request_id,d->source_url,
             d->selection_policy,d->wordpress_policy,&source,&d->diagnostic_reason,d->source_frame_version);
         if (ok && source && !d->source_declined) {
+            if (*d->warm_import && !completed_publication_warm_source_current(ctx,d,source)) {
+                delivery_selection_free(source);
+                delivery_private_document_free(document); delivery_public_projection_free(resolved);
+                d->diagnostic_reason = "warm-import-source-binding";
+                return 0;
+            }
             d->source_manifest = strdup(source->manifest);
             memcpy(d->source_generation,source->parent->generation,65);
             d->source_deadline = d->prepare_response_time+(double)source->parent->fresh_remaining;
+            if (d->source_retention && d->source_retention->warm_parent)
+                d->source_retention->deadline = d->source_deadline;
             ok = d->source_manifest != NULL;
             /* This existing authenticated refill owner needs the public ESI
              * representation, not a personal rendering. Keep the verified
@@ -954,6 +992,7 @@ VCL_INT vmod_delivery_recv(VRT_CTX, struct vmod_priv *priv) {
     if (encoding) return encoding;
     if (inventory_probe_ingress(ctx) || inventory_fetch_active(ctx)) return 0;
     if (!d) return 0;
+    if (d->completed_publication && d->completed_publication->phase) return completed_publication_recv(ctx,d);
     if (!ctx->req->esi_level && d->phase == D_SOURCE_BODY_OBJECT) return source_body_recv(ctx,d);
     if (!ctx->req->esi_level && d->source_retention && d->source_retention->phase == 3 &&
         !source_retention_resume(ctx,d)) return -1;
@@ -1051,6 +1090,7 @@ VCL_INT vmod_delivery_recv(VRT_CTX, struct vmod_priv *priv) {
 
 VCL_BOOL vmod_delivery_guard(VRT_CTX, struct vmod_priv *priv) {
     struct continuation *d = priv->priv;
+    if (d && d->completed_publication && d->completed_publication->phase == 2) return 1;
     if (inventory_probe_ingress(ctx) || inventory_fetch_active(ctx)) return 0;
     /* A retained public closure cannot authorize a newly introduced private
      * child on a later guest HIT. PHP declines such closures before admission;
@@ -1288,8 +1328,11 @@ VCL_BOOL vmod_delivery_backend(VRT_CTX, struct vmod_priv *priv) {
                 delivery_backend_version(ctx,h_cookie_delivery,compact,&features);
             else http_Unset(ctx->http_bereq,h_cookie_delivery);
             http_ForceHeader(ctx->http_bereq,h_request,d->request_id);
+            /* A Warm resolver is not an inline visitor or a pure parent.
+             * Its independent frame contract starts only at SOURCE_CAPTURE. */
             if (d->phase == D_PREPARE && ((d->source_frame_version == 1 &&
-                (d->source_stage == SOURCE_CAPTURE || d->source_stage == SOURCE_RESOLVER)) ||
+                (d->source_stage == SOURCE_CAPTURE || (d->source_stage == SOURCE_RESOLVER &&
+                 !(d->source_retention && d->source_retention->warm_parent)))) ||
                 source_frame_prepare_version_locked(d,task)))
                 delivery_backend_version(ctx,HDR("X-UltraCache-Delivery-Source-Frame-Version"),compact,&features);
             else http_Unset(ctx->http_bereq,HDR("X-UltraCache-Delivery-Source-Frame-Version"));
@@ -1638,6 +1681,11 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, struct vmod_priv 
     struct continuation *d = priv->priv;
     unsigned i;
     if (ctx->req->esi_level > 0) return 0;
+    if (d && *d->warm_import) {
+        int current;
+        pthread_mutex_lock(&lock); current = completed_publication_warm_current_locked(d); pthread_mutex_unlock(&lock);
+        if (!current) { d->phase = D_FAILED; return -1; }
+    }
     if (source_retention_filling(d)) return source_retention_finish(ctx,d);
     if (!d) {
         int seed = public_seed_hot(ctx,priv);
@@ -1756,6 +1804,10 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, struct vmod_priv 
                 "UltraCache delivery rejected: stage=prepare role=%s reason=%s",role,reason);
             d->phase = D_FAILED; return -1;
         }
+        if (*d->warm_import && (d->source_declined || d->source_unstable)) {
+            d->diagnostic_reason = "warm-import-source-unavailable";
+            d->phase = D_FAILED; return -1;
+        }
         /* A real application purge can retire its source claim and return a
          * legitimate declined/ordinary result instead of the optional public
          * seed envelope. Fence the captured native revision before that old
@@ -1854,6 +1906,7 @@ VCL_INT vmod_delivery_deliver(VRT_CTX, struct vmod_priv *priv, struct vmod_priv 
             !delivery_restore(ctx,d)) { d->phase = D_FAILED; return -1; }
         if (d->warm_parent_only) {
             if (!vmod_guest_warm_public_result(ctx)) { d->phase = D_FAILED; return -1; }
+            source_retention_warm_finish(ctx,d);
             d->phase = D_DELIVERED;
             guest_context(ctx)->warm_delivered = 1;
             return 0; /* Actual stored parent, no private admission/cookie replay. */
@@ -2039,6 +2092,7 @@ int vmod_delivery_event(VRT_CTX, struct vmod_priv *priv, enum vcl_event_e event)
 #include "delivery_fragments_reuse.c"
 #include "delivery_public_seed_runtime.c"
 #include "delivery_source_retention.c"
+#include "completed_publication.c"
 #include "delivery_public_inventory_runtime.c"
 #include "delivery_public_probe.c"
 #include "delivery_public_manifest.c"

@@ -102,6 +102,10 @@ if (req.http.Accept-Encoding) {
 # This is the ESI application contract, not another cookie classification list.
 sub scp_ultracache_hit {
 if (cookie_handoff.public_seed_dispatch()) { return; }
+if (cookie_handoff.guest_warm_probe_hit(obj.http.X-SCP-Guest-Key,
+    obj.http.X-SCP-Guest-Complete == "1" || obj.http.X-SCP-Guest-Kind == "public-esi-v1")) {
+    return (restart);
+}
 if (cookie_handoff.guest_shared_pending() &&
     !cookie_handoff.guest_shared_hit(obj.http.X-SCP-Guest-Key,obj.http.X-SCP-Guest-Manifest,
         (obj.http.X-SCP-Guest-Complete == "1" ||
@@ -450,6 +454,7 @@ sub vcl_backend_error {
     }
 }
 sub vcl_synth {
+    if (cookie_handoff.completed_publication_synth()) { return (deliver); }
     set req.http.X-SCP-Public-Seed-State = cookie_handoff.public_seed_deliver();
     if (req.http.X-SCP-Public-Seed-State == "1") { return (restart); }
     if (req.http.X-SCP-Public-Seed-State == "-2") {

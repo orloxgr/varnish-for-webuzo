@@ -73,6 +73,9 @@ static enum vfp_status delivery_snapshot_pull(struct vfp_ctx *vc, struct vfp_ent
     pthread_mutex_lock(&lock);
     entry = stream ? delivery_entry(stream->key) : NULL;
     d = entry ? entry->delivery : NULL;
+    if (d && !completed_publication_warm_current_locked(d)) {
+        pthread_mutex_unlock(&lock); return VFP_ERROR;
+    }
     if (d && stream->fragment_url) {
         f = delivery_fragment_named(d,stream->fragment_url);
         if (f && ((f->cache_key && f->cache_ttl) || (f->public_seed && public_seed_source(NULL,d,f))) &&
@@ -128,6 +131,9 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
     pthread_mutex_lock(&lock);
     entry = delivery_entry(*(uint64_t *)priv->priv);
     d = entry ? entry->delivery : NULL;
+    if (d && !completed_publication_warm_current_locked(d)) {
+        pthread_mutex_unlock(&lock); return -1;
+    }
     fragment = is_private ? delivery_fragment_named(d,ctx->http_bereq->hd[HTTP_HDR_URL].b) : NULL;
     if (is_private && fragment && fragment->public_seed) {
         const struct delivery_header *header;
@@ -203,6 +209,9 @@ static int delivery_snapshot_gethdrs(VRT_CTX, VCL_BACKEND backend) {
                 } else http_ForceHeader(ctx->http_beresp,h_guest_object_complete,"1");
             }
         }
+        if (d->warm_parent_only && d->source_retention && d->source_retention->warm_parent &&
+            source_retention_current(d))
+            http_ForceHeader(ctx->http_beresp,HDR("X-SCP-Public-Fill"),d->source_retention->receipt);
         remaining = d->public_deadline-ctx->now;
         if (!isfinite(remaining) || remaining < 0) remaining = 0;
         if (d->inline_ephemeral) {
